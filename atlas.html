@@ -639,6 +639,18 @@
         }
         return h;
       }
+      if (uStyle > 4.5 && uStyle < 5.5) {          // Mars: dusty rocky terrain
+        float base = noise(p * 3.0 + uSeed);
+        float ridge = 1.0 - abs(noise(p * 6.0 + uSeed * 2.0) * 2.0 - 1.0);
+        float h = base * 0.6 + pow(ridge, 2.4) * 0.5;
+        if (uLod > 0.04) h += (noise(p * 16.0 + uSeed * 3.0) - 0.5) * 0.2 * uLod;
+        return h;
+      }
+      if (uStyle > 5.5 && uStyle < 6.5) return 0.5 + 0.5 * sin(p.y * 11.0 + noise(p * 2.5 + uSeed) * 1.9);   // Jupiter
+      if (uStyle > 6.5 && uStyle < 7.5) return 0.5 + 0.5 * sin(p.y * 8.0 + noise(p * 2.0 + uSeed) * 1.2);    // Saturn
+      if (uStyle > 7.5 && uStyle < 8.5) return 0.5 + 0.3 * sin(p.y * 5.0 + noise(p * 1.5 + uSeed) * 0.9);     // Uranus
+      if (uStyle > 8.5 && uStyle < 9.5) return 0.5 + 0.45 * sin(p.y * 6.0 + noise(p * 2.2 + uSeed) * 1.6);    // Neptune
+      if (uStyle > 9.5) return 0.5 + 0.5 * noise(p * 3.2 + uSeed);                                            // Venus clouds
       if (uStyle < 1.5) return 0.5 + 0.5 * sin(p.y * 9.0 + noise(p * 2.0 + uSeed) * 3.0);
       if (uStyle < 2.5) {
         float land = smoothstep(0.46, 0.62, noise(p * 2.4 + uSeed));
@@ -662,6 +674,8 @@
       vec3 n = normalize(vN);
       vec3 pw = normalize(vW);
       vec3 p = rotY(pw, -uSpin);
+      float lat = asin(clamp(p.y, -1.0, 1.0));
+      float lon = atan(p.z, p.x);
       float h = heightAt(p);
 
       // bump: finite differences on the unit sphere -> perturbed normal (only when close enough)
@@ -693,17 +707,56 @@
         }
       }
 
-      // colour from terrain height
+      // colour from terrain height — har planet ka apna look
       vec3 base = uColor;
       if (uStyle < 0.5) base *= 0.6 + 0.78 * h;
       else if (uStyle < 1.5) base *= 0.82 + 0.3 * h;
-      else if (uStyle < 2.5) {
+      else if (uStyle < 2.5) {                       // Earth
         vec3 ocean = vec3(0.045, 0.15, 0.33);
         base = mix(ocean, uColor * (0.8 + 0.5 * noise(p * 8.0 + uSeed)), h);
         float polar = smoothstep(0.78, 0.94, abs(n.y));
         base = mix(base, vec3(0.86, 0.9, 0.94), polar * 0.85);
       }
       else if (uStyle < 3.5) base *= 0.78 + 0.42 * h;
+      else if (uStyle > 4.5 && uStyle < 5.5) {       // Mars — red dust, dark basalt, polar caps
+        float d = noise(p * 3.4 + uSeed) * 0.6 + noise(p * 8.0 + uSeed) * 0.4;
+        base = mix(vec3(0.46, 0.19, 0.11), vec3(0.84, 0.43, 0.24), d);
+        base *= 0.82 + 0.32 * h;
+        float polar = smoothstep(0.80, 0.95, abs(n.y));
+        base = mix(base, vec3(0.94, 0.91, 0.86), polar * 0.88);
+        base += vec3(0.85, 0.62, 0.42) * smoothstep(0.70, 0.95, noise(p * 5.0 + uSeed * 3.0)) * 0.10;
+      }
+      else if (uStyle > 5.5 && uStyle < 6.5) {       // Jupiter — bold bands + Great Red Spot
+        float bands = 0.5 + 0.5 * sin(p.y * 16.0 + noise(p * 2.2 + uSeed) * 2.2);
+        base = mix(vec3(0.52, 0.38, 0.26), vec3(0.88, 0.81, 0.67), bands);
+        base *= 0.9 + 0.2 * noise(p * 9.0 + uSeed * 2.0);
+        float dl = mod(lon - 0.7 + 3.14159265, 6.2831853) - 3.14159265;
+        float dlat = lat + 0.42;
+        float spot = 1.0 - smoothstep(0.06, 0.19, length(vec2(dl * 0.62, dlat * 1.6)));
+        base = mix(base, vec3(0.78, 0.31, 0.2), spot * 0.92);
+      }
+      else if (uStyle > 6.5 && uStyle < 7.5) {       // Saturn — pale gold bands
+        float bands = 0.5 + 0.5 * sin(p.y * 13.0 + noise(p * 1.8 + uSeed) * 1.4);
+        base = mix(vec3(0.74, 0.64, 0.44), vec3(0.95, 0.88, 0.68), bands);
+        base *= 0.94 + 0.12 * noise(p * 8.0 + uSeed);
+      }
+      else if (uStyle > 7.5 && uStyle < 8.5) {       // Uranus — pale cyan, faint bands
+        float bands = 0.5 + 0.5 * sin(p.y * 7.0 + noise(p * 1.4 + uSeed) * 0.9);
+        base = mix(vec3(0.40, 0.68, 0.74), vec3(0.63, 0.85, 0.89), bands);
+      }
+      else if (uStyle > 8.5 && uStyle < 9.5) {       // Neptune — deep blue, dark storm, white wisps
+        float bands = 0.5 + 0.5 * sin(p.y * 9.0 + noise(p * 2.0 + uSeed) * 1.6);
+        base = mix(vec3(0.09, 0.20, 0.52), vec3(0.25, 0.44, 0.84), bands);
+        float dl = mod(lon - 1.2 + 3.14159265, 6.2831853) - 3.14159265;
+        float dlat = lat + 0.30;
+        float spot = 1.0 - smoothstep(0.07, 0.2, length(vec2(dl * 0.6, dlat * 1.5)));
+        base = mix(base, vec3(0.04, 0.11, 0.32), spot * 0.85);
+        base += vec3(0.78, 0.85, 0.96) * smoothstep(0.72, 0.95, noise(p * 11.0 + uSeed)) * 0.32;
+      }
+      else if (uStyle > 9.5) {                        // Venus — thick cream cloud swirls
+        float swirl = noise(p * 3.2 + uSeed) * 0.6 + noise(p * 7.5 + uSeed * 2.0) * 0.4;
+        base = mix(vec3(0.70, 0.55, 0.30), vec3(0.99, 0.92, 0.70), swirl);
+      }
 
       vec3 l = normalize(uSun - vW);
       float sd = dot(nb, l);            // signed: + day side, - night side
@@ -916,17 +969,19 @@
   };
 
   const ICE_MOONS = new Set(["europa","enceladus","triton","mimas","dione","rhea","miranda","ariel","umbriel","oberon","titania","charon","titan"]);
+  const PLANET_STYLE = { venus: 10, earth: 2, mars: 5, jupiter: 6, saturn: 7, uranus: 8, neptune: 9 };
   function styleOf(o) {
     if (o.emissive || o.glow) return 4;
+    if (PLANET_STYLE[o.id] !== undefined) return PLANET_STYLE[o.id];
     if (o.band) return 1;
-    if (o.id === "earth" || o.id === "mars") return 2;
     if (ICE_MOONS.has(o.id)) return 3;
     return 0;
   }
   function roughOf(o) {
     const st = styleOf(o);
     if (st === 4) return 0.2;
-    if (st === 1) return 0.45;
+    if (st === 1 || (st >= 6 && st <= 9)) return 0.45;
+    if (st === 10) return 0.5;
     if (st === 2) return 0.55;
     if (st === 3) return 0.4;
     return 0.92;
