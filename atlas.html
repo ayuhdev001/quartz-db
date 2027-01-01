@@ -134,6 +134,9 @@
   .tb:hover { border-color: var(--brass); color: var(--brass); }
   .hint { font: 10px/1.7 var(--mono); letter-spacing: .16em; color: var(--paper-dim); text-transform: uppercase; text-align: right; }
 
+  .obs-exit { position: fixed; right: 22px; bottom: 22px; z-index: 41; display: none; }
+  body.observe .obs-exit { display: block; }
+
   .boot { position: fixed; inset: 0; z-index: 40; background: var(--ink);
     display: grid; place-content: center; justify-items: center; gap: 18px; transition: opacity .45s ease, visibility .45s; }
   .boot.done { opacity: 0; visibility: hidden; }
@@ -273,6 +276,8 @@
     <div class="lab-body" id="labBody"></div>
   </div>
 </section>
+
+<button class="ghost-btn obs-exit" id="obsExit">Exit observatory · Esc</button>
 
 <div class="boot" id="boot">
   <div class="sub">Calibrating instruments</div>
@@ -793,11 +798,13 @@
     state.showOrbits = !state.showOrbits;
     e.currentTarget.classList.toggle("on", !state.showOrbits);
   });
-  document.getElementById("btnObserve").addEventListener("click", () => {
-    state.observing = !state.observing;
+  function toggleObserve(force) {
+    state.observing = force === undefined ? !state.observing : force;
     document.body.classList.toggle("observe", state.observing);
     rMode.textContent = state.observing ? "Observatory" : "Explore";
-  });
+  }
+  document.getElementById("btnObserve").addEventListener("click", () => toggleObserve());
+  document.getElementById("obsExit").addEventListener("click", () => toggleObserve(false));
   document.getElementById("btnCompare").addEventListener("click", () => {
     const s = document.getElementById("compareSheet");
     s.classList.toggle("on");
@@ -847,7 +854,7 @@
   /* ---- journal */
   function renderJournal() {
     const el = document.getElementById("jlist");
-    if (!journal.size) { el.innerHTML = '<p class="hint">Abhi kuch saved nahi. Kisi object ko kholo aur Bookmark dabao.</p>'; return; }
+    if (!journal.size) { el.innerHTML = '<p class="hint">Nothing saved yet. Open an object and press Bookmark.</p>'; return; }
     el.innerHTML = [...journal].map((id) => {
       const o = BY_ID.get(id);
       return `<button data-id="${id}"><span>${o ? o.name : id}</span><span>→</span></button>`;
@@ -866,7 +873,7 @@
     if (!q) { resultsEl.classList.remove("on"); resultsEl.innerHTML = ""; return; }
     const hits = CAT.filter((o) => (o.name + " " + (o.latin || "") + " " + o.type + " " + (o.desig || "")).toLowerCase().includes(q)).slice(0, 12);
     resultsEl.innerHTML = hits.map((o) => `<button data-id="${o.id}"><span>${o.name}</span><span>${o.type}</span></button>`).join("") ||
-      '<p class="hint" style="padding:10px 12px">Koi object nahi mila.</p>';
+      '<p class="hint" style="padding:10px 12px">No object matched.</p>';
     resultsEl.classList.add("on");
   });
   resultsEl.addEventListener("click", (e) => {
@@ -915,7 +922,7 @@
 
   window.addEventListener("keydown", (e) => {
     if (e.target === searchEl) { if (e.key === "Escape") { searchEl.value = ""; resultsEl.classList.remove("on"); searchEl.blur(); } return; }
-    if (e.key === "Escape") { if (labEl.classList.contains("on")) { closeLab(); return; } if (state.observing) { state.observing = false; document.body.classList.remove("observe"); rMode.textContent = "Explore"; } else deselect(); return; }
+    if (e.key === "Escape") { if (labEl.classList.contains("on")) { closeLab(); return; } if (state.observing) { toggleObserve(false); } else deselect(); return; }
     if (e.key === "/") { e.preventDefault(); searchEl.focus(); return; }
     if (e.key === "l" || e.key === "L") { document.getElementById("btnLabs").click(); return; }
     if (e.key === "o" || e.key === "O") { document.getElementById("btnObserve").click(); return; }
