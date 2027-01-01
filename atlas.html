@@ -15,7 +15,7 @@
   html, body { height: 100%; margin: 0; background: var(--ink); color: var(--paper); overflow: hidden; }
   body { font: 14px/1.5 var(--serif); -webkit-font-smoothing: antialiased; }
   body.observe .top, body.observe .strip, body.observe .panel, body.observe .reticle, body.observe .ticks, body.observe .searchwrap { opacity: 0; pointer-events: none; }
-  canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
 
   .ticks { position: fixed; inset: 0; pointer-events: none; z-index: 4; transition: opacity .4s; }
   .ticks::before, .ticks::after { content: ""; position: absolute; }
@@ -829,7 +829,7 @@
   let dragging = false, lastX = 0, lastY = 0, moved = 0;
   canvas.addEventListener("pointerdown", (e) => { dragging = true; moved = 0; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener("pointermove", (e) => {
-    if (!dragging) return;
+    if (!dragging) { canvas.style.cursor = hitTest(e.clientX, e.clientY) ? "pointer" : "grab"; return; }
     const dx = e.clientX - lastX, dy = e.clientY - lastY;
     lastX = e.clientX; lastY = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
     cam.yaw -= dx * 0.005;
@@ -859,13 +859,49 @@
 
   /* ============================================================ picking */
   let screenPos = new Map();
-  function pick(px, py) {
-    let best = null, bestD = 44;
+  let lastVP = null, lastDims = { w: 1, h: 1 };
+
+  function projectPoint(p) {
+    const vp = lastVP;
+    if (!vp) return null;
+    const cx = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12];
+    const cy = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
+    const cw = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
+    if (cw <= 0.001) return null;
+    return [(cx / cw * 0.5 + 0.5) * lastDims.w, (1 - (cy / cw * 0.5 + 0.5)) * lastDims.h];
+  }
+
+  function orbitHit(px, py) {
+    let best = null, bestD = 16;
+    for (const o of CAT) {
+      if (!o.line) continue;
+      if (o.kind === "moon" && state.selected !== o.parent && state.selected !== o.id) continue;
+      const par = o.kind === "moon" ? posOf(o.parentObj, state.simDays) : [0, 0, 0];
+      for (let i = 0; i < 72; i++) {
+        const a = (i / 72) * Math.PI * 2;
+        const w = [par[0] + Math.cos(a) * o.orbit, par[1], par[2] + Math.sin(a) * o.orbit];
+        const s = projectPoint(w);
+        if (!s) continue;
+        const d = Math.hypot(s[0] - px, s[1] - py);
+        if (d < bestD) { bestD = d; best = o.id; }
+      }
+    }
+    return best;
+  }
+
+  function hitTest(px, py) {
+    let best = null, bestD = 46;
     for (const [id, p] of screenPos) {
       const d = Math.hypot(p.x - px, p.y - py);
-      if (d < Math.max(24, p.r + 12) && d < bestD) { bestD = d; best = id; }
+      if (d < Math.max(30, p.r + 16) && d < bestD) { bestD = d; best = id; }
     }
-    if (best) select(best);
+    if (best) return best;
+    return orbitHit(px, py);
+  }
+
+  function pick(px, py) {
+    const id = hitTest(px, py);
+    if (id) select(id);
   }
 
   /* ============================================================ render */
@@ -903,6 +939,8 @@
     const proj = M.perspective(0.9, aspect, 0.4, 3000);
     const view = M.lookAt(eye, cam.target, [0, 1, 0]);
     const vp = M.mul(proj, view);
+    lastVP = vp;
+    lastDims = { w: W / dpr, h: H / dpr };
 
     gl.clearColor(0.014, 0.024, 0.038, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
