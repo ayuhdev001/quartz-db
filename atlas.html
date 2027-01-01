@@ -576,6 +576,10 @@
     },
     translate(x, y, z) { return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]); },
     scale(s) { return new Float32Array([s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1]); },
+    rotateZ(a) {
+      const c = Math.cos(a), sn = Math.sin(a);
+      return new Float32Array([c, sn, 0, 0, -sn, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    },
     rotateY(a) {
       const c = Math.cos(a), sn = Math.sin(a);
       return new Float32Array([c, 0, -sn, 0, 0, 1, 0, 0, sn, 0, c, 0, 0, 0, 0, 1]);
@@ -885,15 +889,115 @@
   const pStar = program(VS_STAR, FS_STAR);
   const pLine = program(VS_LINE, FS_LINE);
 
+  /* ---------------- real texture pipeline (Solar System Scope / three.js maps) ---------------- */
+
+  const VS_TEX = `
+    attribute vec3 aPos; attribute vec3 aNor; attribute vec2 aUv;
+    uniform mat4 uMVP; uniform mat4 uModel;
+    varying vec3 vN; varying vec3 vW; varying vec2 vUv;
+    void main() {
+      vec4 w = uModel * vec4(aPos, 1.0);
+      vW = w.xyz; vN = mat3(uModel) * aNor; vUv = aUv;
+      gl_Position = uMVP * vec4(aPos, 1.0);
+    }`;
+
+  const FS_TEX = `
+    precision highp float;
+    uniform sampler2D uDay; uniform sampler2D uNight; uniform sampler2D uSpec; uniform sampler2D uNormal; uniform sampler2D uCloud;
+    uniform float uHasNight; uniform float uHasSpec; uniform float uHasNormal; uniform float uHasCloud;
+    uniform float uEmissive; uniform float uCloudShift;
+    uniform vec3 uEye; uniform vec3 uSun;
+    varying vec3 vN; varying vec3 vW; varying vec2 vUv;
+
+    void main() {
+      vec3 n = normalize(vN);
+      vec3 l = normalize(uSun - vW);
+      vec3 v = normalize(uEye - vW);
+      vec3 nm = n;
+      if (uHasNormal > 0.5) {
+        vec3 t = normalize(cross(vec3(0.0, 1.0, 0.0), n) + vec3(1e-5));
+        vec3 b = cross(n, t);
+        vec3 tn = texture2D(uNormal, vUv).xyz * 2.0 - 1.0;
+        nm = normalize(t * tn.x + b * tn.y + n * tn.z);
+      }
+      float sd = dot(nm, l);
+      float d = max(sd, 0.0);
+      vec3 base = texture2D(uDay, vUv).rgb;
+
+      float cloudShadow = 0.0;
+      if (uHasCloud > 0.5) {
+        vec2 cuv = vec2(fract(vUv.x + uCloudShift), vUv.y);
+        cloudShadow = texture2D(uCloud, cuv).a;
+      }
+
+      vec3 col = base * (0.022 + 1.16 * d) * (1.0 - cloudShadow * 0.42);
+
+      if (uHasNight > 0.5) {
+        float night = smoothstep(0.05, -0.16, sd);
+        col += texture2D(uNight, vUv).rgb * night * 1.5;
+      }
+      if (uHasSpec > 0.5) {
+        vec3 hv = normalize(l + v);
+        float m = texture2D(uSpec, vUv).r;
+        col += vec3(pow(max(dot(nm, hv), 0.0), 320.0) * m * 1.25 * step(0.0, sd));
+      }
+
+      float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+      col += vec3(0.34, 0.56, 0.95) * rim * 0.3 * smoothstep(-0.05, 0.45, sd) * (1.0 - uEmissive);
+      if (uEmissive > 0.5) col = base * 1.3 + vec3(rim * 0.45);
+
+      gl_FragColor = vec4(col, 1.0);
+    }`;
+
+  const FS_CLOUD_TEX = `
+    precision highp float;
+    uniform sampler2D uCloud;
+    uniform float uAlpha;
+    uniform vec3 uEye; uniform vec3 uSun;
+    varying vec3 vN; varying vec3 vW; varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(uCloud, vUv);
+      float cover = c.a;
+      if (cover < 0.02) discard;
+      vec3 n = normalize(vN);
+      vec3 l = normalize(uSun - vW);
+      float d = max(dot(n, l), 0.0);
+      vec3 col = vec3(1.0) * (0.08 + 1.0 * d);
+      gl_FragColor = vec4(col, cover * uAlpha * (0.25 + 0.75 * d));
+    }`;
+
+  const FS_RING_TEX = `
+    precision highp float;
+    uniform sampler2D uRing;
+    uniform vec3 uPlanet; uniform float uPlanetR;
+    varying vec3 vW; varying vec2 vUv;
+    void main() {
+      vec4 t = texture2D(uRing, vUv);
+      if (t.a < 0.02) discard;
+      vec3 l = normalize(-vW);
+      // planet shadow on the rings
+      vec3 toSun = -vW;
+      float along = dot(uPlanet - vW, toSun) / max(dot(toSun, toSun), 1e-6);
+      vec3 closest = vW + toSun * clamp(along, 0.0, 1.0);
+      float shadow = along > 0.0 ? smoothstep(uPlanetR * 1.02, uPlanetR * 0.92, length(closest - uPlanet)) : 0.0;
+      vec3 col = t.rgb * (0.9 - 0.75 * shadow);
+      gl_FragColor = vec4(col, t.a * (0.95 - 0.6 * shadow));
+    }`;
+
+  const pTex = program(VS_TEX, FS_TEX);
+  const pCloudTex = program(VS_TEX, FS_CLOUD_TEX);
+  const pRingTex = program(VS_TEX, FS_RING_TEX);
+
   /* ============================================================ geometry */
   function sphere(seg, rings) {
-    const pos = [], nor = [], idx = [];
+    const pos = [], nor = [], idx = [], uvs = [];
     for (let y = 0; y <= rings; y++) {
       const phi = (y / rings) * Math.PI;
       for (let x = 0; x <= seg; x++) {
         const th = (x / seg) * Math.PI * 2;
         const nx = Math.sin(phi) * Math.cos(th), ny = Math.cos(phi), nz = Math.sin(phi) * Math.sin(th);
         pos.push(nx, ny, nz); nor.push(nx, ny, nz);
+        uvs.push(1 - x / seg, y / rings);
       }
     }
     for (let y = 0; y < rings; y++) for (let x = 0; x < seg; x++) {
@@ -903,18 +1007,21 @@
     const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.STATIC_DRAW);
     const nbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, nbo); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(nor), gl.STATIC_DRAW);
     const ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
-    return { vbo, nbo, ibo, count: idx.length };
+    const ubo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ubo); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(uvs), gl.STATIC_DRAW);
+    return { vbo, nbo, ibo, ubo, count: idx.length };
   }
   function ringMesh(inner, outer, seg) {
-    const pos = [], idx = [];
+    const pos = [], idx = [], uvs = [];
     for (let i = 0; i <= seg; i++) {
       const a = (i / seg) * Math.PI * 2;
       pos.push(Math.cos(a) * inner, 0, Math.sin(a) * inner, Math.cos(a) * outer, 0, Math.sin(a) * outer);
+      uvs.push(0, 0.5, 1, 0.5);
     }
     for (let i = 0; i < seg; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.STATIC_DRAW);
     const ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
-    return { vbo, ibo, count: idx.length };
+    const ubo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ubo); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(uvs), gl.STATIC_DRAW);
+    return { vbo, ibo, ubo, count: idx.length };
   }
   function circle(radius, seg) {
     const pts = [];
@@ -927,14 +1034,102 @@
     for (let i = 0; i < n; i++) {
       const u = Math.random() * 2 - 1, t = Math.random() * Math.PI * 2, r = 620 + Math.random() * 300, s = Math.sqrt(1 - u * u);
       pos[i * 3] = Math.cos(t) * s * r; pos[i * 3 + 1] = u * r; pos[i * 3 + 2] = Math.sin(t) * s * r;
-      size[i] = 0.7 + Math.pow(Math.random(), 3) * 2.4;
+      // tiny stars with a wide brightness spread instead of big white dots
+      size[i] = 0.35 + Math.pow(Math.random(), 4) * 1.35;
       const w = Math.random();
-      col[i * 3] = 0.72 + w * 0.28; col[i * 3 + 1] = 0.76 + w * 0.16; col[i * 3 + 2] = 0.86 + (1 - w) * 0.14;
+      const br = 0.35 + Math.pow(Math.random(), 2) * 0.65;
+      col[i * 3] = (0.72 + w * 0.28) * br; col[i * 3 + 1] = (0.76 + w * 0.16) * br; col[i * 3 + 2] = (0.86 + (1 - w) * 0.14) * br;
     }
     const pb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, pb); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
     const sb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, sb); gl.bufferData(gl.ARRAY_BUFFER, size, gl.STATIC_DRAW);
     const cb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, cb); gl.bufferData(gl.ARRAY_BUFFER, col, gl.STATIC_DRAW);
     return { pb, sb, cb, n };
+  }
+
+  /* ---------------- texture maps (real NASA-derived maps) ---------------- */
+
+  const MAXTEX = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048;
+  const BIG = MAXTEX >= 4096;
+  const TEXMAPS = {
+    sun: { day: "textures/2k_sun.jpg" },
+    mercury: { day: "textures/2k_mercury.jpg" },
+    venus: { day: "textures/2k_venus_atmosphere.jpg" },
+    earth: {
+      day: BIG ? "textures/earth_day_4096.jpg" : "textures/earth_day_4096.jpg",
+      night: "textures/earth_night_4096.jpg",
+      spec: "textures/earth_specular_2048.jpg",
+      normal: "textures/earth_normal_2048.jpg",
+      clouds: "textures/earth_clouds_1024.png",
+    },
+    mars: { day: "textures/2k_mars.jpg" },
+    jupiter: { day: "textures/2k_jupiter.jpg" },
+    saturn: { day: "textures/2k_saturn.jpg", ring: "textures/2k_saturn_ring_alpha.png" },
+    uranus: { day: "textures/2k_uranus.jpg" },
+    neptune: { day: "textures/2k_neptune.jpg" },
+    moon: { day: "textures/2k_moon.jpg" },
+  };
+
+  const TEX = {};
+  let texDone = 0, texTotal = 0, texError = null;
+
+  function loadImageTexture(url) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const t = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        const pot = (n) => (n & (n - 1)) === 0;
+        const isPot = pot(img.width) && pot(img.height);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, isPot ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        if (isPot) {
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+          gl.generateMipmap(gl.TEXTURE_2D);
+        } else {
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        }
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        resolve(t);
+      };
+      img.onerror = () => reject(new Error("Could not load " + url));
+      img.src = url;
+    });
+  }
+
+  const texPromises = [];
+  for (const [id, maps] of Object.entries(TEXMAPS)) {
+    TEX[id] = {};
+    for (const [slot, url] of Object.entries(maps)) {
+      texTotal++;
+      texPromises.push(
+        loadImageTexture(url)
+          .then((t) => { TEX[id][slot] = t; texDone++; })
+          .catch((e) => { texError = e.message; throw e; })
+      );
+    }
+  }
+  const texReady = Promise.all(texPromises).then(() => true).catch(() => false);
+
+  let blankTex = null;
+  function getBlank() {
+    if (blankTex) return blankTex;
+    blankTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, blankTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    return blankTex;
+  }
+
+  const L_TEX = { pos: gl.getAttribLocation(pTex, "aPos"), nor: gl.getAttribLocation(pTex, "aNor"), uv: gl.getAttribLocation(pTex, "aUv") };
+  const L_CLOUDTEX = { pos: gl.getAttribLocation(pCloudTex, "aPos"), nor: gl.getAttribLocation(pCloudTex, "aNor"), uv: gl.getAttribLocation(pCloudTex, "aUv") };
+  const L_RINGTEX = { pos: gl.getAttribLocation(pRingTex, "aPos"), nor: gl.getAttribLocation(pRingTex, "aNor"), uv: gl.getAttribLocation(pRingTex, "aUv") };
+
+  function bindTex(unit, tex, name, prog) {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(gl.getUniformLocation(prog, name), unit);
   }
 
   const SPH = sphere(52, 34);
@@ -950,15 +1145,18 @@
   const cam = { yaw: 0.6, pitch: 0.5, dist: 250, target: [0, 0, 0], tTarget: [0, 0, 0], tDist: 250 };
   const journal = new Set(JSON.parse(localStorage.getItem("atlas.journal") || "[]"));
 
-  const SPIN = { sun: 0.02, mercury: 0.02, venus: 0.015, earth: 0.05, mars: 0.05, jupiter: 0.09, saturn: 0.08, uranus: 0.06, neptune: 0.06 };
+  // rotation speeds in radians per sim day (relative to Earth = 0.05, negative = retrograde)
+  const SPIN = { sun: 0.002, mercury: 0.0009, venus: -0.002, earth: 0.05, mars: 0.048, jupiter: 0.122, saturn: 0.114, uranus: -0.07, neptune: 0.075, moon: 0.05 };
+  // axial tilt in radians (Earth 23.44°, Mars 25.19°, Saturn 26.73°, Uranus 97.77°, Neptune 28.32°, Venus 177.4°)
+  const TILT = { earth: 0.409, mars: 0.44, saturn: 0.466, uranus: 1.706, neptune: 0.494, jupiter: 0.055, venus: 3.096, mercury: 0.001, moon: 0.117 };
   const CLOUDS = {
-    earth: { speed: 0.075, cover: 0.44, alpha: 0.9, color: [1.0, 1.0, 1.0] },
+    earth: { speed: 0.058, cover: 0.44, alpha: 0.9, color: [1.0, 1.0, 1.0] },
     venus: { speed: 0.03, cover: 0.62, alpha: 0.5, color: [1.0, 0.94, 0.82] },
     titan: { speed: 0.045, cover: 0.55, alpha: 0.45, color: [0.95, 0.78, 0.5] },
   };
 
   const ATMO = {
-    earth: [0.32, 0.55, 1.0, 0.85],
+    earth: [0.30, 0.52, 0.95, 0.5],
     venus: [1.0, 0.86, 0.6, 0.5],
     mars: [0.95, 0.55, 0.35, 0.28],
     jupiter: [0.85, 0.78, 0.66, 0.32],
@@ -1403,6 +1601,110 @@
 
     for (const o of CAT) {
       const pos = posOf(o, state.simDays);
+      const tx = TEX[o.id];
+      const texOk = !!(tx && tx.day);
+      const tilt = TILT[o.id] || 0;
+      const spinAng = state.simDays * (SPIN[o.id] || 0);
+      const cld = CLOUDS[o.id];
+      const cloudAng = cld ? state.simDays * cld.speed : 0;
+
+      if (texOk) {
+        /* ---------------- textured planet: real maps ---------------- */
+        const m = M.mul(M.mul(M.mul(M.translate(pos[0], pos[1], pos[2]), M.rotateZ(tilt)), M.rotateY(spinAng)), M.scale(o.r));
+        gl.useProgram(pTex);
+        gl.uniformMatrix4fv(gl.getUniformLocation(pTex, "uMVP"), false, M.mul(vp, m));
+        gl.uniformMatrix4fv(gl.getUniformLocation(pTex, "uModel"), false, m);
+        gl.uniform3f(gl.getUniformLocation(pTex, "uEye"), eye[0], eye[1], eye[2]);
+        gl.uniform3f(gl.getUniformLocation(pTex, "uSun"), 0, 0, 0);
+        gl.uniform1f(gl.getUniformLocation(pTex, "uEmissive"), o.emissive ? 1 : 0);
+        gl.uniform1f(gl.getUniformLocation(pTex, "uHasNight"), tx.night ? 1 : 0);
+        gl.uniform1f(gl.getUniformLocation(pTex, "uHasSpec"), tx.spec ? 1 : 0);
+        gl.uniform1f(gl.getUniformLocation(pTex, "uHasNormal"), tx.normal ? 1 : 0);
+        gl.uniform1f(gl.getUniformLocation(pTex, "uHasCloud"), tx.clouds ? 1 : 0);
+        gl.uniform1f(gl.getUniformLocation(pTex, "uCloudShift"), tx.clouds ? (spinAng - cloudAng) / (Math.PI * 2) : 0);
+        bindTex(0, tx.day, "uDay", pTex);
+        bindTex(1, tx.night || getBlank(), "uNight", pTex);
+        bindTex(2, tx.spec || getBlank(), "uSpec", pTex);
+        bindTex(3, tx.normal || getBlank(), "uNormal", pTex);
+        bindTex(4, tx.clouds || getBlank(), "uCloud", pTex);
+        gl.bindBuffer(gl.ARRAY_BUFFER, SPH.vbo); gl.enableVertexAttribArray(L_TEX.pos); gl.vertexAttribPointer(L_TEX.pos, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, SPH.nbo); gl.enableVertexAttribArray(L_TEX.nor); gl.vertexAttribPointer(L_TEX.nor, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, SPH.ubo); gl.enableVertexAttribArray(L_TEX.uv); gl.vertexAttribPointer(L_TEX.uv, 2, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, SPH.ibo);
+        gl.drawElements(gl.TRIANGLES, SPH.count, gl.UNSIGNED_SHORT, 0);
+
+        if (o.emissive) {
+          gl.useProgram(pBody);
+          const halo = M.mul(M.translate(pos[0], pos[1], pos[2]), M.scale(o.r * 3.1));
+          gl.uniformMatrix4fv(gl.getUniformLocation(pBody, "uMVP"), false, M.mul(vp, halo));
+          gl.uniformMatrix4fv(gl.getUniformLocation(pBody, "uModel"), false, halo);
+          gl.uniform3f(gl.getUniformLocation(pBody, "uColor"), o.color[0], o.color[1], o.color[2]);
+          gl.uniform1f(gl.getUniformLocation(pBody, "uEmissive"), 1.0);
+          gl.uniform1f(gl.getUniformLocation(pBody, "uAlpha"), 0.035);
+          gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
+          gl.bindBuffer(gl.ARRAY_BUFFER, SPH.vbo); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+          gl.bindBuffer(gl.ARRAY_BUFFER, SPH.nbo); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, SPH.ibo);
+          gl.drawElements(gl.TRIANGLES, SPH.count, gl.UNSIGNED_SHORT, 0);
+          gl.depthMask(true); gl.disable(gl.BLEND);
+        }
+
+        if (tx.clouds) {
+          const cm = M.mul(M.mul(M.mul(M.translate(pos[0], pos[1], pos[2]), M.rotateZ(tilt)), M.rotateY(cloudAng)), M.scale(o.r * 1.012));
+          gl.useProgram(pCloudTex);
+          gl.uniformMatrix4fv(gl.getUniformLocation(pCloudTex, "uMVP"), false, M.mul(vp, cm));
+          gl.uniformMatrix4fv(gl.getUniformLocation(pCloudTex, "uModel"), false, cm);
+          gl.uniform3f(gl.getUniformLocation(pCloudTex, "uEye"), eye[0], eye[1], eye[2]);
+          gl.uniform3f(gl.getUniformLocation(pCloudTex, "uSun"), 0, 0, 0);
+          gl.uniform1f(gl.getUniformLocation(pCloudTex, "uAlpha"), 0.95);
+          bindTex(0, tx.clouds, "uCloud", pCloudTex);
+          gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+          gl.bindBuffer(gl.ARRAY_BUFFER, SPH.vbo); gl.enableVertexAttribArray(L_CLOUDTEX.pos); gl.vertexAttribPointer(L_CLOUDTEX.pos, 3, gl.FLOAT, false, 0, 0);
+          gl.bindBuffer(gl.ARRAY_BUFFER, SPH.nbo); gl.enableVertexAttribArray(L_CLOUDTEX.nor); gl.vertexAttribPointer(L_CLOUDTEX.nor, 3, gl.FLOAT, false, 0, 0);
+          gl.bindBuffer(gl.ARRAY_BUFFER, SPH.ubo); gl.enableVertexAttribArray(L_CLOUDTEX.uv); gl.vertexAttribPointer(L_CLOUDTEX.uv, 2, gl.FLOAT, false, 0, 0);
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, SPH.ibo);
+          gl.drawElements(gl.TRIANGLES, SPH.count, gl.UNSIGNED_SHORT, 0);
+          gl.depthMask(true); gl.disable(gl.BLEND);
+        }
+
+        if (tx.ring) {
+          const rm = M.mul(M.mul(M.translate(pos[0], pos[1], pos[2]), M.rotateZ(tilt)), M.scale(o.r));
+          gl.useProgram(pRingTex);
+          gl.uniformMatrix4fv(gl.getUniformLocation(pRingTex, "uMVP"), false, M.mul(vp, rm));
+          gl.uniformMatrix4fv(gl.getUniformLocation(pRingTex, "uModel"), false, rm);
+          gl.uniform3f(gl.getUniformLocation(pRingTex, "uPlanet"), pos[0], pos[1], pos[2]);
+          gl.uniform1f(gl.getUniformLocation(pRingTex, "uPlanetR"), o.r);
+          bindTex(0, tx.ring, "uRing", pRingTex);
+          gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          gl.bindBuffer(gl.ARRAY_BUFFER, RING.vbo); gl.enableVertexAttribArray(L_RINGTEX.pos); gl.vertexAttribPointer(L_RINGTEX.pos, 3, gl.FLOAT, false, 0, 0);
+          gl.bindBuffer(gl.ARRAY_BUFFER, RING.ubo); gl.enableVertexAttribArray(L_RINGTEX.uv); gl.vertexAttribPointer(L_RINGTEX.uv, 2, gl.FLOAT, false, 0, 0);
+          gl.disableVertexAttribArray(L_RINGTEX.nor);
+          gl.vertexAttrib3f(L_RINGTEX.nor, 0, 1, 0);
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, RING.ibo);
+          gl.drawElements(gl.TRIANGLES, RING.count, gl.UNSIGNED_SHORT, 0);
+          gl.disable(gl.BLEND);
+        }
+
+        const atmo = ATMO[o.id];
+        if (atmo) {
+          const shell = M.mul(M.translate(pos[0], pos[1], pos[2]), M.scale(o.r * 1.06));
+          gl.useProgram(pAtmo);
+          gl.uniformMatrix4fv(gl.getUniformLocation(pAtmo, "uMVP"), false, M.mul(vp, shell));
+          gl.uniformMatrix4fv(gl.getUniformLocation(pAtmo, "uModel"), false, shell);
+          gl.uniform3f(gl.getUniformLocation(pAtmo, "uEye"), eye[0], eye[1], eye[2]);
+          gl.uniform3f(gl.getUniformLocation(pAtmo, "uSun"), 0, 0, 0);
+          gl.uniform3f(gl.getUniformLocation(pAtmo, "uColor"), atmo[0], atmo[1], atmo[2]);
+          gl.uniform1f(gl.getUniformLocation(pAtmo, "uAlpha"), atmo[3]);
+          gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
+          gl.bindBuffer(gl.ARRAY_BUFFER, SPH.vbo); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+          gl.bindBuffer(gl.ARRAY_BUFFER, SPH.nbo); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, SPH.ibo);
+          gl.drawElements(gl.TRIANGLES, SPH.count, gl.UNSIGNED_SHORT, 0);
+          gl.depthMask(true); gl.disable(gl.BLEND);
+        }
+        gl.useProgram(pBody);
+      } else {
+        gl.useProgram(pBody);
       const model = M.mul(M.translate(pos[0], pos[1], pos[2]), M.scale(o.r));
       gl.uniformMatrix4fv(gl.getUniformLocation(pBody, "uMVP"), false, M.mul(vp, model));
       gl.uniformMatrix4fv(gl.getUniformLocation(pBody, "uModel"), false, model);
@@ -1417,9 +1719,6 @@
       gl.uniform1f(gl.getUniformLocation(pBody, "uDetail"), screenR > 26 ? 1 : 0);
       gl.uniform1f(gl.getUniformLocation(pBody, "uLod"), lod);
       gl.uniform1f(gl.getUniformLocation(pBody, "uLights"), o.id === "earth" ? 1 : 0);
-      const spinAng = state.simDays * (SPIN[o.id] || 0);
-      const cld = CLOUDS[o.id];
-      const cloudAng = cld ? state.simDays * cld.speed : 0;
       gl.uniform1f(gl.getUniformLocation(pBody, "uSpin"), spinAng);
       gl.uniform1f(gl.getUniformLocation(pBody, "uCloudAngle"), cloudAng);
       gl.uniform1f(gl.getUniformLocation(pBody, "uCloudCover"), cld ? cld.cover : 0);
@@ -1494,6 +1793,8 @@
         gl.drawElements(gl.TRIANGLES, SPH.count, gl.UNSIGNED_SHORT, 0);
         gl.depthMask(true); gl.disable(gl.BLEND);
         gl.useProgram(pBody);
+      }
+
       }
 
       const clip = [
@@ -1962,16 +2263,36 @@
 
   /* ============================================================ boot */
   const calib = document.getElementById("calib"), pctEl = document.getElementById("pct");
-  let p = 0;
-  const bootTimer = setInterval(() => {
-    p = Math.min(100, p + 14 + Math.random() * 12);
-    calib.style.setProperty("--p", (p / 100).toFixed(2));
-    pctEl.textContent = String(Math.round(p)).padStart(3, "0");
-    if (p >= 100) {
-      clearInterval(bootTimer);
-      setTimeout(() => document.getElementById("boot").classList.add("done"), 180);
+  const bootEl = document.getElementById("boot");
+  const bootSub = bootEl.querySelector(".sub");
+
+  function bootProgress() {
+    const pct = texTotal ? Math.round((texDone / texTotal) * 100) : 100;
+    calib.style.setProperty("--p", (pct / 100).toFixed(2));
+    pctEl.textContent = String(pct).padStart(3, "0");
+  }
+  if (bootSub) bootSub.textContent = "Loading planet textures";
+
+  texReady.then((ok) => {
+    if (!ok) {
+      // never fall back to flat colour spheres: keep the loading state and offer a retry
+      bootSub.textContent = "Texture load failed — " + (texError || "check the connection");
+      pctEl.textContent = "---";
+      const btn = document.createElement("button");
+      btn.className = "ghost-btn";
+      btn.textContent = "Retry";
+      btn.addEventListener("click", () => location.reload());
+      bootEl.appendChild(btn);
+      return;
     }
-  }, 70);
+    bootProgress();
+    setTimeout(() => bootEl.classList.add("done"), 120);
+  });
+  const bootTicker = setInterval(() => {
+    if (texError) { clearInterval(bootTicker); return; }
+    bootProgress();
+    if (texDone >= texTotal) clearInterval(bootTicker);
+  }, 80);
 
   setSpeed(2);
   renderJournal();
