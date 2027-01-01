@@ -614,7 +614,7 @@
     precision highp float;
     uniform vec3 uColor; uniform vec3 uEye; uniform vec3 uSun;
     uniform float uEmissive; uniform float uAlpha; uniform float uSeed; uniform float uBand;
-    uniform float uStyle; uniform float uRough; uniform float uDetail; uniform float uLights; uniform float uSpin; uniform float uCloudAngle; uniform float uCloudCover; uniform float uCloudOn; uniform float uTime;
+    uniform float uStyle; uniform float uRough; uniform float uDetail; uniform float uLod; uniform float uLights; uniform float uSpin; uniform float uCloudAngle; uniform float uCloudCover; uniform float uCloudOn; uniform float uTime;
     varying vec3 vN; varying vec3 vW;
 
     float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
@@ -630,11 +630,29 @@
       if (uStyle < 0.5) {
         float base = noise(p * 3.0 + uSeed);
         float ridge = 1.0 - abs(noise(p * 6.0 + uSeed * 2.0) * 2.0 - 1.0);
-        return base * 0.62 + pow(ridge, 2.4) * 0.62;
+        float h = base * 0.62 + pow(ridge, 2.4) * 0.62;
+        if (uLod > 0.04) {
+          // close-up: peaks + craters at a much finer scale
+          float fine = noise(p * 17.0 + uSeed * 3.0);
+          float crater = 1.0 - abs(noise(p * 26.0 + uSeed) * 2.0 - 1.0);
+          h += (fine * 0.11 + pow(crater, 3.2) * 0.2) * uLod;
+        }
+        return h;
       }
       if (uStyle < 1.5) return 0.5 + 0.5 * sin(p.y * 9.0 + noise(p * 2.0 + uSeed) * 3.0);
-      if (uStyle < 2.5) return smoothstep(0.46, 0.62, noise(p * 2.4 + uSeed));
-      if (uStyle < 3.5) return 1.0 - pow(abs(noise(p * 4.0 + uSeed) * 2.0 - 1.0), 0.5) * 0.6;
+      if (uStyle < 2.5) {
+        float land = smoothstep(0.46, 0.62, noise(p * 2.4 + uSeed));
+        if (uLod > 0.04 && land > 0.02) {
+          land += (noise(p * 15.0 + uSeed * 3.0) - 0.5) * 0.16 * uLod * land;
+        }
+        return land;
+      }
+      if (uStyle < 3.5) {
+        float c = abs(noise(p * 4.0 + uSeed) * 2.0 - 1.0);
+        float h = 1.0 - pow(c, 0.5) * 0.6;
+        if (uLod > 0.04) h += (noise(p * 18.0 + uSeed * 2.0) - 0.5) * 0.18 * uLod;
+        return h;
+      }
       return 0.5;
     }
 
@@ -648,7 +666,7 @@
 
       // bump: finite differences on the unit sphere -> perturbed normal (only when close enough)
       vec3 nb = n;
-      if (uDetail > 0.5) {
+      if (uLod > 0.04) {
         float e = 0.04;
         vec3 g = vec3(
           heightAt(normalize(p + vec3(e, 0.0, 0.0))) - h,
@@ -656,7 +674,7 @@
           heightAt(normalize(p + vec3(0.0, 0.0, e))) - h
         );
         float bump = uStyle < 0.5 ? 3.6 : (uStyle < 1.5 ? 0.8 : (uStyle < 2.5 ? 2.8 : (uStyle < 3.5 ? 1.7 : 0.25)));
-        nb = normalize(n - (g - n * dot(g, n)) * bump);
+        nb = normalize(n - (g - n * dot(g, n)) * bump * (0.45 + 0.55 * uLod));
       }
 
       // --- ocean: animated wave normals on water, only for earth-like worlds
@@ -1246,8 +1264,16 @@
     return dpr;
   }
 
+  let perfScale = 1;
+  let perfAvg = 16;
   let last = performance.now();
   function frame(now) {
+    const rawDt = now - last;
+    if (rawDt > 0 && rawDt < 500) {
+      perfAvg += (rawDt - perfAvg) * 0.08;
+      if (perfAvg > 22) perfScale = Math.max(0.25, perfScale - 0.06);
+      else if (perfAvg < 17) perfScale = Math.min(1, perfScale + 0.02);
+    }
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     if (state.playing && SPEEDS[state.speedIdx] > 0) state.simDays += dt * SPEEDS[state.speedIdx];
@@ -1331,7 +1357,10 @@
       gl.uniform1f(gl.getUniformLocation(pBody, "uBand"), o.band ? 1 : 0);
       gl.uniform1f(gl.getUniformLocation(pBody, "uStyle"), styleOf(o));
       gl.uniform1f(gl.getUniformLocation(pBody, "uRough"), roughOf(o));
-      gl.uniform1f(gl.getUniformLocation(pBody, "uDetail"), (o.r / cam.dist) * (H / dpr) > 26 ? 1 : 0);
+      const screenR = (o.r / cam.dist) * (H / dpr) * 0.9;
+      const lod = Math.max(0, Math.min(1, (screenR - 34) / 240)) * perfScale;
+      gl.uniform1f(gl.getUniformLocation(pBody, "uDetail"), screenR > 26 ? 1 : 0);
+      gl.uniform1f(gl.getUniformLocation(pBody, "uLod"), lod);
       gl.uniform1f(gl.getUniformLocation(pBody, "uLights"), o.id === "earth" ? 1 : 0);
       const spinAng = state.simDays * (SPIN[o.id] || 0);
       const cld = CLOUDS[o.id];
