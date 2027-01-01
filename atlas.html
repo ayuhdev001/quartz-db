@@ -256,7 +256,9 @@
     <button class="tb" id="tPlay" title="Play / pause">❚❚</button>
     <button class="tb" id="tFwd" title="Forward one step">»</button>
     <span class="tdate" id="tDate">01 JAN 2027</span>
-    <span class="tspd" id="tSpeed">30 d/s</span>
+    <button class="tb" id="tSlow" title="Slower">−</button>
+    <span class="tspd" id="tSpeed">1 d/s</span>
+    <button class="tb" id="tFast" title="Faster">+</button>
   </div>
   <div class="hint">Drag to orbit · scroll to zoom<br />/ search · O observe · C compare</div>
 </footer>
@@ -621,7 +623,7 @@
 
   /* ============================================================ state */
   const EPOCH = Date.UTC(2027, 0, 1);
-  const SPEEDS = [0, 1, 30, 365, 3650, 36500];
+  const SPEEDS = [0, 0.25, 1, 7, 30, 365, 3650, 36500];
   const state = { simDays: 0, speedIdx: 2, playing: true, selected: null, showOrbits: true, observing: false };
   const cam = { yaw: 0.6, pitch: 0.5, dist: 250, target: [0, 0, 0], tTarget: [0, 0, 0], tDist: 250 };
   const journal = new Set(JSON.parse(localStorage.getItem("atlas.journal") || "[]"));
@@ -814,6 +816,8 @@
     state.speedIdx = Math.max(0, Math.min(SPEEDS.length - 1, i));
     tSpeed.textContent = state.speedIdx === 0 ? "paused" : SPEEDS[state.speedIdx] + " d/s";
   }
+  document.getElementById("tSlow").addEventListener("click", () => setSpeed(state.speedIdx - 1));
+  document.getElementById("tFast").addEventListener("click", () => setSpeed(state.speedIdx + 1));
   tPlay.addEventListener("click", () => {
     state.playing = !state.playing;
     tPlay.textContent = state.playing ? "❚❚" : "▶";
