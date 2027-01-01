@@ -143,6 +143,44 @@
   .calib::after { content: ""; position: absolute; inset: 0; background: var(--brass); transform-origin: left; transform: scaleX(var(--p, 0)); transition: transform .25s linear; }
   .boot .pct { font: 10px/1 var(--mono); letter-spacing: .2em; color: var(--paper-dim); }
 
+
+  /* ------------------------------------------------------------ labs */
+  .labroot { position: fixed; inset: 0; z-index: 30; background: rgba(4, 7, 11, .975); display: none; grid-template-rows: auto 1fr; }
+  .labroot.on { display: grid; }
+  .lab-head { display: flex; justify-content: space-between; align-items: center; padding: 16px 26px; border-bottom: 1px solid var(--line); }
+  .lab-wrap { display: grid; grid-template-columns: 232px 1fr; min-height: 0; }
+  .lab-rail { border-right: 1px solid var(--line); overflow: auto; padding: 12px; display: grid; gap: 2px; align-content: start; }
+  .lab-rail button { text-align: left; background: transparent; border: 0; border-left: 2px solid transparent; color: var(--paper-dim);
+    font: 10px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; padding: 9px 10px; cursor: pointer; }
+  .lab-rail button:hover { color: var(--paper); }
+  .lab-rail button.on { color: var(--brass); border-left-color: var(--brass); }
+  .lab-body { overflow: auto; padding: 20px 26px 50px; }
+  .lab-body h2 { font: 400 26px/1.1 var(--serif); margin: 0 0 8px; }
+  .lp { color: var(--paper-dim); font-size: 12px; max-width: 82ch; line-height: 1.7; }
+  .ctrl { display: grid; gap: 8px; margin: 14px 0; max-width: 660px; }
+  .ctrl label { display: grid; grid-template-columns: 210px 1fr; align-items: center; gap: 10px;
+    font: 10px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--paper-dim); }
+  .ctrl select { background: #0a0f15; color: var(--paper); border: 1px solid var(--line-strong); font: 11px/1 var(--mono); padding: 7px; }
+  .lout { font: 12px/1.9 var(--mono); color: var(--paper); margin-top: 14px; }
+  .lout b { color: var(--brass); font-weight: 400; }
+  .lout span { color: var(--paper-dim); }
+  .ltable { width: 100%; border-collapse: collapse; font: 11px/1.5 var(--mono); margin-top: 14px; }
+  .ltable th { text-align: left; color: var(--brass); font-weight: 400; border-bottom: 1px solid var(--line-strong); padding: 8px; }
+  .ltable td { border-bottom: 1px solid var(--line); padding: 7px 8px; color: var(--paper); vertical-align: top; }
+  .ltable tr:hover td { background: rgba(201, 162, 74, .06); }
+  .lbtn { background: transparent; border: 1px solid var(--line-strong); color: var(--paper); font: 10px/1 var(--mono);
+    letter-spacing: .14em; text-transform: uppercase; padding: 7px 10px; cursor: pointer; }
+  .lbtn:hover { border-color: var(--brass); color: var(--brass); }
+  .lcard { border: 1px solid var(--line); border-left: 2px solid var(--brass); padding: 12px 14px; margin: 10px 0; }
+  .lcard h4 { margin: 0 0 6px; font: 400 16px/1.3 var(--serif); }
+  .lcard p { margin: 0 0 8px; font-size: 12px; color: var(--paper-dim); line-height: 1.7; }
+  .lcanvas { display: block; width: 100%; max-width: 880px; border: 1px solid var(--line); background: #05080d; }
+  @media (max-width: 860px) {
+    .lab-wrap { grid-template-columns: 1fr; }
+    .lab-rail { display: flex; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+    .lab-rail button { white-space: nowrap; border-left: 0; border-bottom: 2px solid transparent; }
+    .lab-rail button.on { border-left-color: transparent; border-bottom-color: var(--brass); }
+  }
   @media (max-width: 860px) {
     .top { padding: 16px 14px 10px 30px; grid-template-columns: auto 1fr; }
     .readout { display: none; }
@@ -171,6 +209,7 @@
     Focus <b id="rFocus">—</b> &nbsp;·&nbsp; Range <b id="rRange">—</b> &nbsp;·&nbsp; Mode <b id="rMode">Explore</b>
   </div>
   <div class="top-right">
+    <button class="ghost-btn" id="btnLabs">Labs</button>
     <button class="ghost-btn" id="btnCompare">Compare</button>
     <button class="ghost-btn" id="btnJournal">Journal</button>
     <button class="ghost-btn" id="btnObserve">Observe</button>
@@ -221,6 +260,17 @@
   </div>
   <div class="hint">Drag to orbit · scroll to zoom<br />/ search · O observe · C compare</div>
 </footer>
+
+<section class="labroot" id="lab">
+  <div class="lab-head">
+    <span class="kicker">ATLAS · Instruments</span>
+    <button class="ghost-btn" id="labClose">Close</button>
+  </div>
+  <div class="lab-wrap">
+    <nav class="lab-rail" id="labRail"></nav>
+    <div class="lab-body" id="labBody"></div>
+  </div>
+</section>
 
 <div class="boot" id="boot">
   <div class="sub">Calibrating instruments</div>
@@ -789,8 +839,9 @@
 
   window.addEventListener("keydown", (e) => {
     if (e.target === searchEl) { if (e.key === "Escape") { searchEl.value = ""; resultsEl.classList.remove("on"); searchEl.blur(); } return; }
-    if (e.key === "Escape") { if (state.observing) { state.observing = false; document.body.classList.remove("observe"); rMode.textContent = "Explore"; } else deselect(); return; }
+    if (e.key === "Escape") { if (labEl.classList.contains("on")) { closeLab(); return; } if (state.observing) { state.observing = false; document.body.classList.remove("observe"); rMode.textContent = "Explore"; } else deselect(); return; }
     if (e.key === "/") { e.preventDefault(); searchEl.focus(); return; }
+    if (e.key === "l" || e.key === "L") { document.getElementById("btnLabs").click(); return; }
     if (e.key === "o" || e.key === "O") { document.getElementById("btnObserve").click(); return; }
     if (e.key === "c" || e.key === "C") { document.getElementById("btnCompare").click(); return; }
     if (e.key === "b" || e.key === "B") { document.getElementById("btnBookmark").click(); return; }
@@ -964,6 +1015,430 @@
 
     requestAnimationFrame(frame);
   }
+
+
+  /* ============================================================ labs */
+  const labEl = document.getElementById("lab");
+  const labRail = document.getElementById("labRail");
+  const labBody = document.getElementById("labBody");
+  let labId = null;
+  let labToken = 0;
+
+  const AU_KM = 1.495978707e8;
+  const MU_SUN = 1.32712440018e11;
+  const PLANET_AU = { mercury: 0.387, venus: 0.723, earth: 1, mars: 1.524, jupiter: 5.203, saturn: 9.537, uranus: 19.19, neptune: 30.07, pluto: 39.48 };
+
+  const EXOPLANETS = [
+    { name: "Proxima Centauri b", star: "Proxima Centauri", dist: "4.24 ly", radius: "1.1 R⊕", mass: "1.07 M⊕", period: "11.2 d", method: "Radial velocity", year: 2016 },
+    { name: "TRAPPIST-1 e", star: "TRAPPIST-1", dist: "40.7 ly", radius: "0.92 R⊕", mass: "0.69 M⊕", period: "6.1 d", method: "Transit", year: 2017 },
+    { name: "TRAPPIST-1 d", star: "TRAPPIST-1", dist: "40.7 ly", radius: "0.79 R⊕", mass: "0.39 M⊕", period: "4.05 d", method: "Transit", year: 2018 },
+    { name: "51 Pegasi b", star: "51 Pegasi", dist: "50.9 ly", radius: "—", mass: "0.46 M♃", period: "4.23 d", method: "Radial velocity", year: 1995 },
+    { name: "HD 209458 b", star: "HD 209458", dist: "159 ly", radius: "1.38 R♃", mass: "0.73 M♃", period: "3.52 d", method: "Transit", year: 1999 },
+    { name: "Kepler-452b", star: "Kepler-452", dist: "1,800 ly", radius: "1.6 R⊕", mass: "—", period: "384.8 d", method: "Transit", year: 2015 },
+    { name: "Kepler-186f", star: "Kepler-186", dist: "580 ly", radius: "1.17 R⊕", mass: "—", period: "129.9 d", method: "Transit", year: 2014 },
+    { name: "Kepler-22b", star: "Kepler-22", dist: "640 ly", radius: "2.4 R⊕", mass: "—", period: "289.9 d", method: "Transit", year: 2011 },
+    { name: "55 Cancri e", star: "55 Cancri", dist: "41 ly", radius: "1.9 R⊕", mass: "8.6 M⊕", period: "0.74 d", method: "Transit", year: 2004 },
+    { name: "WASP-12b", star: "WASP-12", dist: "1,400 ly", radius: "1.9 R♃", mass: "1.47 M♃", period: "1.09 d", method: "Transit", year: 2008 },
+    { name: "GJ 1214 b", star: "GJ 1214", dist: "48 ly", radius: "2.7 R⊕", mass: "8.2 M⊕", period: "1.58 d", method: "Transit", year: 2009 },
+    { name: "Kepler-16b", star: "Kepler-16 (binary)", dist: "245 ly", radius: "0.75 R♃", mass: "0.33 M♃", period: "228.8 d", method: "Transit", year: 2011 },
+    { name: "HD 189733 b", star: "HD 189733", dist: "64.5 ly", radius: "1.14 R♃", mass: "1.13 M♃", period: "2.2 d", method: "Transit", year: 2005 },
+    { name: "TOI-700 d", star: "TOI-700", dist: "101.4 ly", radius: "1.19 R⊕", mass: "—", period: "37.4 d", method: "Transit", year: 2020 },
+  ];
+
+  const MISSIONS = [
+    { name: "Voyager 1", launch: "5 Sep 1977", status: "Active — interstellar space", target: "Jupiter, Saturn, interstellar medium",
+      note: "Discovered active volcanism on Io and the kinks in Saturn's F ring. Crossed the heliopause on 25 Aug 2012 — the first human-made object in interstellar space.", src: "NASA/JPL Voyager" },
+    { name: "Voyager 2", launch: "20 Aug 1977", status: "Active — interstellar space", target: "Jupiter, Saturn, Uranus, Neptune",
+      note: "The only spacecraft to visit Uranus (1986) and Neptune (1989). Crossed the heliopause on 5 Nov 2018.", src: "NASA/JPL Voyager" },
+    { name: "Cassini–Huygens", launch: "15 Oct 1997", status: "Ended — 15 Sep 2017", target: "Saturn and its moons",
+      note: "13 years in the Saturn system. Huygens landed on Titan in 2005; Enceladus's water plumes were discovered in 2005.", src: "NASA/JPL Cassini" },
+    { name: "Juno", launch: "5 Aug 2011", status: "Active — Jupiter orbit", target: "Jupiter",
+      note: "Mapped Jupiter's gravity field and magnetic field; found that its cyclones are arranged like Earth's ocean vortices.", src: "NASA Juno" },
+    { name: "New Horizons", launch: "19 Jan 2006", status: "Active — Kuiper Belt", target: "Pluto, Arrokoth",
+      note: "Flew past Pluto on 14 Jul 2015 and revealed Sputnik Planitia; flew past Arrokoth on 1 Jan 2019.", src: "NASA New Horizons" },
+    { name: "Parker Solar Probe", launch: "12 Aug 2018", status: "Active — solar orbit", target: "The Sun's corona",
+      note: "The closest spacecraft to the Sun, flying inside the corona to study the solar wind and the corona's heating.", src: "NASA Parker Solar Probe" },
+    { name: "James Webb Space Telescope", launch: "25 Dec 2021", status: "Active — L2", target: "Deep space, exoplanet atmospheres",
+      note: "Infrared observatory at the Sun–Earth L2 point, 1.5 million km from Earth; detected CO₂ in an exoplanet atmosphere in 2022.", src: "NASA JWST" },
+    { name: "Hubble Space Telescope", launch: "24 Apr 1990", status: "Active — low Earth orbit", target: "Deep space",
+      note: "Its 1995 Deep Field showed thousands of galaxies in a tiny patch of sky; helped measure the expansion rate of the universe.", src: "NASA Hubble" },
+    { name: "Perseverance", launch: "30 Jul 2020", status: "Active — Jezero crater, Mars", target: "Mars",
+      note: "Landed 18 Feb 2021. The Ingenuity helicopter made the first powered flight on another planet in April 2021.", src: "NASA Mars 2020" },
+    { name: "Curiosity", launch: "26 Nov 2011", status: "Active — Gale crater, Mars", target: "Mars",
+      note: "Landed 6 Aug 2012; found evidence of an ancient freshwater lake and organic molecules.", src: "NASA Mars Science Laboratory" },
+    { name: "MESSENGER", launch: "3 Aug 2004", status: "Ended — 30 Apr 2015", target: "Mercury",
+      note: "First spacecraft to orbit Mercury; confirmed water ice in permanently shadowed polar craters.", src: "NASA MESSENGER" },
+    { name: "Dawn", launch: "27 Sep 2007", status: "Ended — 1 Nov 2018", target: "Vesta and Ceres",
+      note: "First mission to orbit two different bodies; found bright carbonate deposits in Occator crater on Ceres.", src: "NASA Dawn" },
+    { name: "Apollo 11", launch: "16 Jul 1969", status: "Ended — landed 20 Jul 1969", target: "The Moon",
+      note: "First crewed landing on the Moon; returned 21.5 kg of lunar samples.", src: "NASA Apollo" },
+  ];
+
+  const TRACK = [
+    { name: "Voyager 1", dist: "≈ 168 AU from Earth (≈ 25 billion km)", note: "Farthest human-made object; signal delay about 23 hours." },
+    { name: "Voyager 2", dist: "≈ 140 AU from Earth (≈ 21 billion km)", note: "Still returning data from interstellar space." },
+    { name: "New Horizons", dist: "≈ 62 AU from Earth (≈ 9.3 billion km)", note: "Exploring the Kuiper Belt." },
+    { name: "Parker Solar Probe", dist: "≈ 0.05 AU from the Sun at perihelion", note: "Closest approach is inside the solar corona." },
+    { name: "JWST", dist: "≈ 1.5 million km from Earth (L2 point)", note: "Orbits the Sun–Earth L2 point." },
+    { name: "Hubble", dist: "≈ 540 km above Earth", note: "Low Earth orbit, one orbit every 95 minutes." },
+  ];
+
+  const CONCEPTS = [
+    { term: "Kepler's third law", text: "T² = a³ for orbits around the Sun (T in years, a in AU).", link: "earth" },
+    { term: "Vis-viva equation", text: "v = √(μ (2/r − 1/a)) gives orbital speed at any distance r on an orbit with semi-major axis a.", link: "mercury" },
+    { term: "Escape velocity", text: "v_esc = √(2GM/r) — the speed needed to leave a body's gravity. Earth: 11.2 km/s.", link: "earth" },
+    { term: "Schwarzschild radius", text: "r_s = 2GM/c² — the radius of a black hole's event horizon. About 2.95 km per solar mass.", link: "sgra" },
+    { term: "Tidal locking", text: "A body rotates once per orbit, so one face always points at its parent — the Moon is locked to Earth.", link: "moon" },
+    { term: "Habitable zone", text: "The distance range where liquid water could exist on a rocky surface. Being in it is not evidence of life.", link: "trappist" },
+    { term: "Gravitational lensing", text: "Mass bends spacetime and curves light paths — seen as arcs and rings around galaxy clusters.", link: "andromeda" },
+    { term: "Stellar nucleosynthesis", text: "Stars fuse hydrogen into helium, then heavier elements; supernovae make elements up to iron.", link: "betelgeuse" },
+  ];
+
+  const EXPEDITIONS = [
+    { name: "Journey through the Solar System", steps: [
+      { text: "Start at the centre. The Sun holds 99.86% of the system's mass.", id: "sun" },
+      { text: "Mercury: the fastest orbit — 88 days around the Sun.", id: "mercury" },
+      { text: "Venus: a runaway greenhouse, turning backwards.", id: "venus" },
+      { text: "Earth: the reference point for every measurement here.", id: "earth" },
+      { text: "Jupiter: more massive than every other planet combined.", id: "jupiter" },
+      { text: "Saturn: rings of ice, 280,000 km wide and only metres thick.", id: "saturn" },
+      { text: "Neptune: the windiest world, 164.8 years per orbit.", id: "neptune" },
+    ]},
+    { name: "The secrets of Saturn", steps: [
+      { text: "Saturn's rings are water ice, not rock.", id: "saturn" },
+      { text: "Titan: the only moon with a thick atmosphere and methane lakes.", id: "titan" },
+      { text: "Enceladus: geysers jet water from its south pole into space.", id: "enceladus" },
+      { text: "Rhea: Saturn's second-largest moon, icy and cratered.", id: "rhea" },
+    ]},
+    { name: "The life of a star", steps: [
+      { text: "Stars form in cold molecular clouds — the Orion Nebula is one.", id: "orion" },
+      { text: "A star's mass decides its whole life.", id: "sun" },
+      { text: "Massive stars end as supernovae; their cores become neutron stars or black holes.", id: "betelgeuse" },
+      { text: "The Milky Way's centre holds a 4-million-solar-mass black hole.", id: "sgra" },
+    ]},
+    { name: "The outer Solar System", steps: [
+      { text: "Uranus orbits on its side — a 98° tilt.", id: "uranus" },
+      { text: "Triton orbits Neptune backwards — a captured Kuiper Belt object.", id: "triton" },
+      { text: "Pluto: New Horizons found a plain of nitrogen ice.", id: "pluto" },
+    ]},
+  ];
+
+  const QUIZ = [
+    { q: "Which planet has the shortest year?", options: ["Mercury", "Venus", "Mars", "Earth"], a: 0, why: "Mercury orbits in 88 days." },
+    { q: "Which planet rotates on its side (98° tilt)?", options: ["Saturn", "Uranus", "Neptune", "Venus"], a: 1, why: "Uranus's axial tilt is about 98°." },
+    { q: "Which moon has a thick nitrogen atmosphere and methane lakes?", options: ["Europa", "Titan", "Io", "Triton"], a: 1, why: "Titan is Saturn's largest moon." },
+    { q: "T² = a³ is which law?", options: ["Kepler's first", "Kepler's third", "Newton's second", "Hubble's law"], a: 1, why: "Kepler's third law relates period and semi-major axis." },
+    { q: "The Schwarzschild radius of a 1 M☉ black hole is about…", options: ["3 km", "30 km", "300 km", "3,000 km"], a: 0, why: "r_s ≈ 2.95 km per solar mass." },
+    { q: "Which spacecraft is farthest from Earth?", options: ["Voyager 2", "Voyager 1", "New Horizons", "Parker Solar Probe"], a: 1, why: "Voyager 1 is about 168 AU away." },
+  ];
+
+  /* ------------------------------------------------ module renderers */
+
+  function modEclipse(el) {
+    el.innerHTML = `<h2>Eclipse simulator</h2>
+      <p class="lp">Simplified 2D shadow geometry: the Moon's umbra and penumbra falling on Earth. Real eclipse tracks need a precise ephemeris, so this is a teaching model, not a prediction tool.</p>
+      <div class="ctrl">
+        <label>Moon vertical offset <input type="range" id="eOff" min="-100" max="100" value="0"></label>
+        <label>Moon distance (km) <input type="range" id="eDist" min="356500" max="406700" step="500" value="384400"></label>
+      </div>
+      <canvas id="eCv" class="lcanvas" width="880" height="300"></canvas>
+      <div class="lout" id="eOut"></div>`;
+    const cv = el.querySelector("#eCv"), ctx = cv.getContext("2d");
+    const off = el.querySelector("#eOff"), dist = el.querySelector("#eDist"), out = el.querySelector("#eOut");
+    function draw() {
+      const W = cv.width, H = cv.height;
+      ctx.clearRect(0, 0, W, H);
+      const o = Number(off.value), d = Number(dist.value);
+      ctx.fillStyle = "#ffcf5c"; ctx.beginPath(); ctx.arc(70, H / 2, 50, 0, 7); ctx.fill();
+      ctx.fillStyle = "#2f5c8f"; ctx.beginPath(); ctx.arc(790, H / 2, 70, 0, 7); ctx.fill();
+      const my = H / 2 + o * 1.15;
+      ctx.fillStyle = "#d8d4ca"; ctx.beginPath(); ctx.arc(430, my, 14, 0, 7); ctx.fill();
+      ctx.strokeStyle = "rgba(255, 207, 92, .45)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(70, H / 2 - 50); ctx.lineTo(430, my - 14); ctx.lineTo(W - 12, my - 14 - (my - 14 - (H / 2 - 50)) * 1.8); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(70, H / 2 + 50); ctx.lineTo(430, my + 14); ctx.lineTo(W - 12, my + 14 + (H / 2 + 50 - my - 14) * 1.8); ctx.stroke();
+      let kind, note;
+      if (Math.abs(o) >= 30) { kind = "No eclipse"; note = "The Moon misses the Sun's line — no shadow falls on Earth."; }
+      else if (d > 395000) { kind = "Annular solar eclipse"; note = "Near apogee the Moon's disc is too small to cover the Sun — a ring of light stays visible."; }
+      else if (Math.abs(o) < 8) { kind = "Total solar eclipse"; note = "Near perigee and centred — the umbra reaches Earth's surface."; }
+      else { kind = "Partial solar eclipse"; note = "Only part of the Sun is covered along the shadow path."; }
+      out.innerHTML = `<b>${kind}</b><br><span>${note}</span>`;
+    }
+    off.addEventListener("input", draw); dist.addEventListener("input", draw); draw();
+  }
+
+  function modOrbital(el) {
+    el.innerHTML = `<h2>Orbital mechanics lab</h2>
+      <p class="lp">Kepler's third law: T² = a³ (T in years, a in AU). Vis-viva: v = √(μ (2/r − 1/a)), μ = 1.327 × 10¹¹ km³/s² for the Sun.</p>
+      <div class="ctrl">
+        <label>Semi-major axis a (AU) <input type="range" id="oA" min="0.2" max="30" step="0.1" value="1"></label>
+        <label>Eccentricity e <input type="range" id="oE" min="0" max="0.9" step="0.01" value="0.017"></label>
+      </div>
+      <canvas id="oCv" class="lcanvas" width="880" height="320"></canvas>
+      <div class="lout" id="oOut"></div>`;
+    const cv = el.querySelector("#oCv"), ctx = cv.getContext("2d");
+    const A = el.querySelector("#oA"), E = el.querySelector("#oE"), out = el.querySelector("#oOut");
+    function draw() {
+      const a = Number(A.value), e = Number(E.value);
+      const W = cv.width, H = cv.height, cx = W / 2, cy = H / 2;
+      const scale = Math.min((W * 0.4) / a, (H * 0.42) / a);
+      const b = a * Math.sqrt(1 - e * e);
+      ctx.clearRect(0, 0, W, H);
+      ctx.strokeStyle = "rgba(233,226,208,.14)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(20, cy); ctx.lineTo(W - 20, cy); ctx.stroke();
+      ctx.strokeStyle = "rgba(201,162,74,.85)"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.ellipse(cx, cy, a * scale, b * scale, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "#ffcf5c"; ctx.beginPath(); ctx.arc(cx - a * e * scale, cy, 7, 0, 7); ctx.fill();
+      const T = Math.pow(a, 1.5), rp = a * (1 - e), ra = a * (1 + e);
+      const v = (rAU) => Math.sqrt(MU_SUN * (2 / (rAU * AU_KM) - 1 / (a * AU_KM)));
+      out.innerHTML =
+        `<b>Period T</b> ${T.toFixed(2)} years <span>(T² = ${(T * T).toFixed(2)}, a³ = ${(a * a * a).toFixed(2)})</span><br>` +
+        `<b>Perihelion</b> ${rp.toFixed(3)} AU &nbsp; <b>Aphelion</b> ${ra.toFixed(3)} AU<br>` +
+        `<b>Speed at perihelion</b> ${v(rp).toFixed(2)} km/s &nbsp; <b>at aphelion</b> ${v(ra).toFixed(2)} km/s`;
+    }
+    A.addEventListener("input", draw); E.addEventListener("input", draw); draw();
+  }
+
+  function modGravity(el) {
+    el.innerHTML = `<h2>Gravity simulator</h2>
+      <p class="lp">Newton's law: F = G·m₁·m₂ / r², G = 6.674 × 10⁻¹¹ N·m²/kg². Circular orbit speed: v = √(GM / r). Illustrative two-body animation, not an ephemeris.</p>
+      <div class="ctrl">
+        <label>Star mass (M☉) <input type="range" id="gM" min="0.2" max="10" step="0.1" value="1"></label>
+        <label>Orbit radius (AU) <input type="range" id="gR" min="0.2" max="30" step="0.1" value="1"></label>
+      </div>
+      <canvas id="gCv" class="lcanvas" width="880" height="320"></canvas>
+      <div class="lout" id="gOut"></div>`;
+    const cv = el.querySelector("#gCv"), ctx = cv.getContext("2d");
+    const GM = el.querySelector("#gM"), GR = el.querySelector("#gR"), out = el.querySelector("#gOut");
+    const token = ++labToken;
+    let t = 0, lastT = performance.now();
+    function loop(now) {
+      if (token !== labToken) return;
+      const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+      const M = Number(GM.value), r = Number(GR.value);
+      const T = Math.sqrt(r * r * r / M); // years
+      t += dt * (0.6 / Math.max(0.2, T));
+      const W = cv.width, H = cv.height, cx = W / 2, cy = H / 2;
+      const rad = Math.min(W * 0.36, H * 0.4) * Math.min(1, Math.pow(r / 30, 0.35));
+      ctx.clearRect(0, 0, W, H);
+      ctx.strokeStyle = "rgba(201,162,74,.4)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "#ffcf5c"; ctx.beginPath(); ctx.arc(cx, cy, 9, 0, 7); ctx.fill();
+      const px = cx + Math.cos(t) * rad, py = cy + Math.sin(t) * rad;
+      ctx.fillStyle = "#6f96ab"; ctx.beginPath(); ctx.arc(px, py, 6, 0, 7); ctx.fill();
+      const v = Math.sqrt(6.674e-11 * M * 1.989e30 / (r * AU_KM * 1000)) / 1000;
+      out.innerHTML = `<b>Orbital speed</b> ${v.toFixed(2)} km/s &nbsp; <b>Period</b> ${T.toFixed(2)} years &nbsp; <b>Force on a 1 kg mass</b> ${(6.674e-11 * M * 1.989e30 / Math.pow(r * AU_KM * 1000, 2)).toExponential(2)} N`;
+      requestAnimationFrame(loop);
+    }
+    GM.addEventListener("input", () => {}); GR.addEventListener("input", () => {});
+    requestAnimationFrame(loop);
+  }
+
+  function modBlackHole(el) {
+    el.innerHTML = `<h2>Black hole observatory</h2>
+      <p class="lp">Schwarzschild radius: r<sub>s</sub> = 2GM/c² ≈ 2.95 km per solar mass. Illustrative accretion-disk view — not a numerical-relativity simulation.</p>
+      <div class="ctrl"><label>Mass (M☉) <input type="range" id="bM" min="3" max="100" step="1" value="10"></label></div>
+      <canvas id="bCv" class="lcanvas" width="880" height="340"></canvas>
+      <div class="lout" id="bOut"></div>`;
+    const cv = el.querySelector("#bCv"), ctx = cv.getContext("2d"), BM = el.querySelector("#bM"), out = el.querySelector("#bOut");
+    function draw() {
+      const W = cv.width, H = cv.height, cx = W / 2, cy = H / 2;
+      const M = Number(BM.value);
+      const rs = 2.95 * M;
+      ctx.clearRect(0, 0, W, H);
+      // accretion disk
+      const g = ctx.createRadialGradient(cx, cy, 40, cx, cy, 260);
+      g.addColorStop(0, "rgba(255,190,90,.85)"); g.addColorStop(0.5, "rgba(255,120,40,.35)"); g.addColorStop(1, "rgba(255,120,40,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.ellipse(cx, cy, 260, 70, 0, 0, Math.PI * 2); ctx.fill();
+      // photon ring
+      ctx.strokeStyle = "rgba(255,225,160,.9)"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, cy, 74, 0, Math.PI * 2); ctx.stroke();
+      // horizon
+      ctx.fillStyle = "#000"; ctx.beginPath(); ctx.arc(cx, cy, 68, 0, Math.PI * 2); ctx.fill();
+      out.innerHTML = `<b>Schwarzschild radius</b> ${rs.toFixed(1)} km for ${M} M☉ <span>— r_s = 2GM/c²</span>`;
+    }
+    BM.addEventListener("input", draw); draw();
+  }
+
+  function modStars(el) {
+    el.innerHTML = `<h2>Stellar evolution lab</h2>
+      <p class="lp">A star's mass decides its path. Move the slider to see the stages.</p>
+      <div class="ctrl"><label>Star mass (M☉) <input type="range" id="sM" min="0.1" max="40" step="0.1" value="1"></label></div>
+      <div id="sOut"></div>`;
+    const SM = el.querySelector("#sM"), out = el.querySelector("#sOut");
+    function draw() {
+      const m = Number(SM.value);
+      let path;
+      if (m < 0.5) path = ["Molecular cloud", "Protostar", "Red dwarf — hydrogen fusion, trillions of years"];
+      else if (m < 8) path = ["Molecular cloud", "Protostar", "Main sequence", "Red giant", "Planetary nebula", "White dwarf"];
+      else if (m < 25) path = ["Molecular cloud", "Protostar", "Main sequence (blue)", "Red supergiant", "Supernova", "Neutron star"];
+      else path = ["Molecular cloud", "Protostar", "Main sequence (massive)", "Red supergiant", "Supernova", "Black hole"];
+      out.innerHTML = path.map((s, i) => `<div class="lcard"><h4>${i + 1}. ${s}</h4></div>`).join("");
+    }
+    SM.addEventListener("input", draw); draw();
+  }
+
+  function modExoplanets(el) {
+    el.innerHTML = `<h2>Exoplanet discovery centre</h2>
+      <p class="lp">A small catalogue of confirmed exoplanets (values rounded from NASA Exoplanet Archive). A planet in the habitable zone is not evidence of life.</p>
+      <div class="ctrl"><label>Discovery method <select id="xM"><option value="">All methods</option><option>Transit</option><option>Radial velocity</option></select></label></div>
+      <div id="xTable"></div>`;
+    const sel = el.querySelector("#xM"), wrap = el.querySelector("#xTable");
+    function draw() {
+      const f = sel.value;
+      const rows = EXOPLANETS.filter((p) => !f || p.method === f);
+      wrap.innerHTML = `<table class="ltable"><thead><tr><th>Planet</th><th>Star</th><th>Distance</th><th>Radius</th><th>Mass</th><th>Period</th><th>Method</th><th>Year</th></tr></thead><tbody>` +
+        rows.map((p) => `<tr><td>${p.name}</td><td>${p.star}</td><td>${p.dist}</td><td>${p.radius}</td><td>${p.mass}</td><td>${p.period}</td><td>${p.method}</td><td>${p.year}</td></tr>`).join("") +
+        `</tbody></table><p class="lp">Source: NASA Exoplanet Archive (values rounded).</p>`;
+    }
+    sel.addEventListener("change", draw); draw();
+  }
+
+  function modMissions(el) {
+    el.innerHTML = `<h2>Mission control</h2>
+      <p class="lp">Documented missions with launch data, status and notable discoveries. Sources: NASA / JPL mission pages.</p>
+      <div id="mList"></div>`;
+    const wrap = el.querySelector("#mList");
+    wrap.innerHTML = MISSIONS.map((m) => `<div class="lcard"><h4>${m.name}</h4><p><b>Launch:</b> ${m.launch} · <b>Status:</b> ${m.status} · <b>Target:</b> ${m.target}</p><p>${m.note}</p><p><span>${m.src}</span></p></div>`).join("");
+  }
+
+  function modTracking(el) {
+    el.innerHTML = `<h2>Spacecraft tracking</h2>
+      <p class="lp">Approximate distances from published NASA mission status pages (2025–26). This is a static snapshot — not live telemetry.</p>
+      <table class="ltable"><thead><tr><th>Spacecraft</th><th>Distance</th><th>Note</th></tr></thead><tbody>` +
+      TRACK.map((t) => `<tr><td>${t.name}</td><td>${t.dist}</td><td>${t.note}</td></tr>`).join("") + `</tbody></table>`;
+  }
+
+  function modArchitect(el) {
+    const opts = Object.keys(PLANET_AU).map((k) => `<option value="${k}">${BY_ID.get(k) ? BY_ID.get(k).name : k}</option>`).join("");
+    el.innerHTML = `<h2>Mission architect</h2>
+      <p class="lp">A Hohmann transfer: the most fuel-efficient two-impulse path between two circular orbits. Educational approximation — real missions use gravity assists and longer windows.</p>
+      <div class="ctrl">
+        <label>Start body <select id="aFrom">${opts}</select></label>
+        <label>Destination <select id="aTo">${opts}</select></label>
+      </div>
+      <div class="lout" id="aOut"></div>`;
+    const from = el.querySelector("#aFrom"), to = el.querySelector("#aTo"), out = el.querySelector("#aOut");
+    from.value = "earth"; to.value = "mars";
+    function draw() {
+      const r1 = PLANET_AU[from.value], r2 = PLANET_AU[to.value];
+      const at = (r1 + r2) / 2;
+      const years = 0.5 * Math.pow(at, 1.5);
+      const days = years * 365.25;
+      const v1 = 29.78 / Math.sqrt(r1), v2 = 29.78 / Math.sqrt(r2);
+      const dv1 = Math.abs(v1 * (Math.sqrt((2 * r2) / (r1 + r2)) - 1));
+      const dv2 = Math.abs(v2 * (1 - Math.sqrt((2 * r1) / (r1 + r2))));
+      out.innerHTML = `<b>Transfer time</b> ${days.toFixed(0)} days <span>(half of an orbit with a = ${at.toFixed(3)} AU)</span><br>` +
+        `<b>Departure burn</b> ${dv1.toFixed(2)} km/s &nbsp; <b>Arrival burn</b> ${dv2.toFixed(2)} km/s &nbsp; <b>Total Δv</b> ${(dv1 + dv2).toFixed(2)} km/s`;
+    }
+    from.addEventListener("change", draw); to.addEventListener("change", draw); draw();
+  }
+
+  function modScale(el) {
+    el.innerHTML = `<h2>Cosmic scale mode</h2>
+      <p class="lp">A logarithmic scale ladder from 1 metre to the observable universe. Distances are logarithmic, not linear.</p>
+      <div class="ctrl"><label>Scale (log₁₀ metres) <input type="range" id="scM" min="0" max="26" step="0.1" value="7"></label></div>
+      <div class="lout" id="scOut"></div>`;
+    const SC = el.querySelector("#scM"), out = el.querySelector("#scOut");
+    const LADDER = [
+      [0, "1 m — a human"], [3.8, "3.5 km — a city block"], [6.4, "2,500 km — the Moon's diameter"],
+      [7.1, "12,742 km — Earth"], [9.1, "1 million km — the Sun's diameter"], [11.2, "1 AU — Earth to the Sun"],
+      [12.9, "30 AU — Neptune's orbit"], [13.0, "the heliosphere's edge"], [14.3, "1 light-day"],
+      [16.0, "1 light-year"], [17.6, "4.24 ly — Proxima Centauri"], [20.6, "~100,000 ly — the Milky Way's diameter"],
+      [22.4, "2.5 million ly — Andromeda Galaxy"], [23.9, "100 million ly — galaxy supercluster"],
+      [26.6, "93 billion ly — the observable universe"],
+    ];
+    function draw() {
+      const v = Number(SC.value);
+      let near = LADDER[0];
+      for (const l of LADDER) if (l[0] <= v) near = l;
+      out.innerHTML = `<b>10^${v.toFixed(1)} m</b> <span>≈ ${Math.pow(10, v - 3).toExponential(2)} km</span><br><span>Nearest landmark: ${near[1]}</span>`;
+    }
+    SC.addEventListener("input", draw); draw();
+  }
+
+  function modExpeditions(el) {
+    el.innerHTML = `<h2>Guided expeditions</h2><p class="lp">Interactive journeys through real objects. Each step flies the camera to the target.</p>` +
+      EXPEDITIONS.map((e, i) => `<div class="lcard"><h4>${e.name}</h4>` +
+        e.steps.map((s) => `<p>${s.text} <button class="lbtn" data-exp="${s.id}">Focus ${BY_ID.get(s.id) ? BY_ID.get(s.id).name : s.id}</button></p>`).join("") +
+        `</div>`).join("");
+    el.addEventListener("click", (ev) => {
+      const b = ev.target.closest("button[data-exp]");
+      if (!b) return;
+      select(b.dataset.exp);
+      closeLab();
+    });
+  }
+
+  function modChallenges(el) {
+    el.innerHTML = `<h2>Discovery challenges</h2><p class="lp">Answer these — each one explains itself.</p>` +
+      QUIZ.map((q, i) => `<div class="lcard"><h4>${i + 1}. ${q.q}</h4>` +
+        q.options.map((o, j) => `<button class="lbtn" data-q="${i}" data-o="${j}">${o}</button> `).join("") +
+        `<p id="qa${i}"></p></div>`).join("");
+    el.addEventListener("click", (ev) => {
+      const b = ev.target.closest("button[data-q]");
+      if (!b) return;
+      const i = Number(b.dataset.q), j = Number(b.dataset.o);
+      const q = QUIZ[i];
+      document.getElementById("qa" + i).innerHTML = j === q.a
+        ? `<b>Correct.</b> ${q.why}`
+        : `<b>Not quite.</b> ${q.why}`;
+    });
+  }
+
+  function modResearch(el) {
+    el.innerHTML = `<h2>Knowledge and research centre</h2>
+      <p class="lp">Concepts behind the simulation, each linked to an object you can open.</p>` +
+      CONCEPTS.map((c) => `<div class="lcard"><h4>${c.term}</h4><p>${c.text}</p>` +
+        `<button class="lbtn" data-open="${c.link}">Open ${BY_ID.get(c.link) ? BY_ID.get(c.link).name : c.link}</button></div>`).join("");
+    el.addEventListener("click", (ev) => {
+      const b = ev.target.closest("button[data-open]");
+      if (!b) return;
+      select(b.dataset.open);
+      closeLab();
+    });
+  }
+
+  const MODULES = [
+    { id: "eclipse", name: "Eclipse simulator", render: modEclipse },
+    { id: "orbital", name: "Orbital mechanics", render: modOrbital },
+    { id: "gravity", name: "Gravity simulator", render: modGravity },
+    { id: "blackhole", name: "Black hole observatory", render: modBlackHole },
+    { id: "stars", name: "Stellar evolution", render: modStars },
+    { id: "exoplanets", name: "Exoplanet centre", render: modExoplanets },
+    { id: "missions", name: "Mission control", render: modMissions },
+    { id: "tracking", name: "Spacecraft tracking", render: modTracking },
+    { id: "architect", name: "Mission architect", render: modArchitect },
+    { id: "scale", name: "Cosmic scale", render: modScale },
+    { id: "expeditions", name: "Guided expeditions", render: modExpeditions },
+    { id: "challenges", name: "Discovery challenges", render: modChallenges },
+    { id: "research", name: "Research centre", render: modResearch },
+  ];
+
+  function openLab(id) {
+    labId = id || MODULES[0].id;
+    labToken++;
+    labEl.classList.add("on");
+    labRail.innerHTML = MODULES.map((m) => `<button data-m="${m.id}" class="${m.id === labId ? "on" : ""}">${m.name}</button>`).join("");
+    const mod = MODULES.find((m) => m.id === labId);
+    labBody.innerHTML = "";
+    labBody.scrollTop = 0;
+    mod.render(labBody);
+    rMode.textContent = "Instrument";
+  }
+  function closeLab() {
+    labEl.classList.remove("on");
+    labId = null;
+    labToken++;
+    rMode.textContent = state.observing ? "Observatory" : "Explore";
+  }
+  labRail.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-m]");
+    if (!b) return;
+    openLab(b.dataset.m);
+  });
+  document.getElementById("labClose").addEventListener("click", closeLab);
+  document.getElementById("btnLabs").addEventListener("click", () => (labEl.classList.contains("on") ? closeLab() : openLab()));
 
   /* ============================================================ boot */
   const calib = document.getElementById("calib"), pctEl = document.getElementById("pct");
