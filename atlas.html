@@ -217,6 +217,7 @@
     <button class="ghost-btn" id="btnJournal">Journal</button>
     <button class="ghost-btn" id="btnObserve">Observe</button>
     <button class="ghost-btn" id="btnOrbits">Orbits</button>
+    <button class="ghost-btn" id="btnDeep">Deep space</button>
     <button class="ghost-btn" id="btnReset">Reset</button>
   </div>
 </header>
@@ -701,7 +702,7 @@
   /* ============================================================ state */
   const EPOCH = Date.UTC(2027, 0, 1);
   const SPEEDS = [0, 0.25, 1, 7, 30, 365, 3650, 36500];
-  const state = { simDays: 0, speedIdx: 2, playing: true, selected: null, showOrbits: true, observing: false };
+  const state = { simDays: 0, speedIdx: 2, playing: true, selected: null, showOrbits: true, observing: false, deep: false };
   const cam = { yaw: 0.6, pitch: 0.5, dist: 250, target: [0, 0, 0], tTarget: [0, 0, 0], tDist: 250 };
   const journal = new Set(JSON.parse(localStorage.getItem("atlas.journal") || "[]"));
 
@@ -797,6 +798,12 @@
   document.getElementById("btnOrbits").addEventListener("click", (e) => {
     state.showOrbits = !state.showOrbits;
     e.currentTarget.classList.toggle("on", !state.showOrbits);
+  });
+  document.getElementById("btnDeep").addEventListener("click", (e) => {
+    state.deep = !state.deep;
+    e.currentTarget.classList.toggle("on", state.deep);
+    if (state.deep) { deselect(); cam.tDist = 760; cam.tTarget = [0, 0, 0]; }
+    else { cam.tDist = 250; }
   });
   function toggleObserve(force) {
     state.observing = force === undefined ? !state.observing : force;
@@ -1124,7 +1131,7 @@
       const el = labMap.get(o.id);
       const isMoon = o.kind === "moon";
       const near = isMoon ? (state.selected === o.parent || state.selected === o.id)
-        : (o.kind === "deep" ? (cam.dist > 420 || state.selected === o.id) : true);
+        : (o.kind === "deep" ? (state.deep || cam.dist > 420 || state.selected === o.id) : true);
       if (!vis || !near || sx < -80 || sx > window.innerWidth + 80 || sy < -40 || sy > window.innerHeight + 40) { el.style.display = "none"; continue; }
       el.style.display = "";
       el.style.left = (sx + r + 24) + "px";
