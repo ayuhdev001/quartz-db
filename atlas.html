@@ -48,7 +48,7 @@
   .readout { font: 10px/1.6 var(--mono); letter-spacing: .16em; color: var(--paper-dim); text-transform: uppercase;
     border-left: 1px solid var(--line); padding-left: 14px; }
   .readout b { color: var(--paper); font-weight: 400; }
-  .top-right { display: flex; gap: 8px; pointer-events: auto; align-items: center; }
+  .top-right { display: flex; gap: 8px; pointer-events: auto; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
   .ghost-btn { background: transparent; border: 1px solid var(--line-strong); color: var(--paper);
     font: 10px/1 var(--mono); letter-spacing: .18em; text-transform: uppercase;
     padding: 9px 12px; cursor: pointer; transition: border-color .2s, color .2s, background .2s; }
@@ -226,6 +226,7 @@
     <button class="ghost-btn" aria-label="Toggle orbit lines" id="btnOrbits">Orbits</button>
     <button class="ghost-btn" aria-label="Deep space layer" id="btnDeep">Deep space</button>
     <button class="ghost-btn" id="btnHelp" title="Keyboard shortcuts">?</button>
+    <button class="ghost-btn" aria-label="Save a screenshot" id="btnShot">Shot</button>
     <button class="ghost-btn" aria-label="Reset view" id="btnReset">Reset</button>
   </div>
 </header>
@@ -1271,8 +1272,14 @@
     document.getElementById("btnBookmark").textContent = journal.has(id) ? "★ Saved" : "Bookmark";
     renderJournal();
   });
+  let shotWanted = false;
+  document.getElementById("btnShot").addEventListener("click", () => { shotWanted = true; });
+
   document.getElementById("btnReset").addEventListener("click", () => {
-    deselect(); cam.yaw = 0.6; cam.pitch = 0.5; cam.tTarget = [0, 0, 0];
+    deselect(); cam.yaw = 0.6; cam.pitch = 0.5; cam.tTarget = [0, 0, 0]; cam.tDist = 250;
+    if (state.deep) { state.deep = false; document.getElementById("btnDeep").classList.remove("on"); }
+    document.getElementById("btnOrbits").classList.remove("on");
+    state.showOrbits = true;
   });
   document.getElementById("btnOrbits").addEventListener("click", (e) => {
     state.showOrbits = !state.showOrbits;
@@ -1828,6 +1835,16 @@
       el.style.display = "";
       el.style.left = (sx + r + 24) + "px";
       el.style.top = sy + "px";
+    }
+
+    if (shotWanted) {
+      shotWanted = false;
+      try {
+        const a = document.createElement("a");
+        a.download = "atlas-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".png";
+        a.href = canvas.toDataURL("image/png");
+        a.click();
+      } catch (err) { console.warn("screenshot failed", err); }
     }
 
     rRange.textContent = cam.dist.toFixed(0) + " u";
