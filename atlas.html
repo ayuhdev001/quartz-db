@@ -576,6 +576,10 @@
     },
     translate(x, y, z) { return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]); },
     scale(s) { return new Float32Array([s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1]); },
+    rotateY(a) {
+      const c = Math.cos(a), sn = Math.sin(a);
+      return new Float32Array([c, 0, -sn, 0, 0, 1, 0, 0, sn, 0, c, 0, 0, 0, 0, 1]);
+    },
   };
 
   /* ============================================================ GL */
@@ -610,7 +614,7 @@
     precision highp float;
     uniform vec3 uColor; uniform vec3 uEye; uniform vec3 uSun;
     uniform float uEmissive; uniform float uAlpha; uniform float uSeed; uniform float uBand;
-    uniform float uStyle; uniform float uRough; uniform float uDetail; uniform float uLights;
+    uniform float uStyle; uniform float uRough; uniform float uDetail; uniform float uLights; uniform float uSpin; uniform float uCloudAngle; uniform float uCloudCover; uniform float uCloudOn;
     varying vec3 vN; varying vec3 vW;
 
     float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
@@ -634,9 +638,12 @@
       return 0.5;
     }
 
+    vec3 rotY(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z); }
+
     void main() {
       vec3 n = normalize(vN);
-      vec3 p = normalize(vW);
+      vec3 pw = normalize(vW);
+      vec3 p = rotY(pw, -uSpin);
       float h = heightAt(p);
 
       // bump: finite differences on the unit sphere -> perturbed normal (only when close enough)
@@ -700,6 +707,14 @@
         }
       }
 
+      // cloud layer shadow: sample the same cloud noise at the cloud's own rotation
+      if (uCloudOn > 0.5) {
+        vec3 pc = rotY(pw, -uCloudAngle);
+        float cn = noise(pc * 3.0 + uSeed) * 0.6 + noise(pc * 7.0 + uSeed * 2.0) * 0.4;
+        float cs = smoothstep(1.0 - uCloudCover, 1.0 - uCloudCover + 0.22, cn);
+        lit *= 1.0 - cs * 0.5;
+      }
+
       vec3 c = mix(lit, uColor * 1.25 + vec3(rim * 0.55), uEmissive);
       gl_FragColor = vec4(c, uAlpha);
     }`;
@@ -743,6 +758,37 @@
 
   const pBody = program(VS_BODY, FS_BODY);
   const pAtmo = program(VS_BODY, FS_ATMO);
+
+  const FS_CLOUD = `
+    precision highp float;
+    uniform vec3 uColor; uniform vec3 uEye; uniform vec3 uSun;
+    uniform float uSeed; uniform float uCover; uniform float uAlpha;
+    varying vec3 vN; varying vec3 vW;
+
+    float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+    float noise(vec3 p) {
+      vec3 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      float a = mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y);
+      float b = mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y);
+      return mix(a, b, f.z);
+    }
+
+    void main() {
+      vec3 p = normalize(vW);
+      float n = noise(p * 3.0 + uSeed) * 0.6 + noise(p * 7.0 + uSeed * 2.0) * 0.4;
+      float cov = smoothstep(1.0 - uCover, 1.0 - uCover + 0.22, n);
+      if (cov < 0.02) discard;
+      vec3 nrm = normalize(vN);
+      vec3 l = normalize(uSun - vW);
+      float d = max(dot(nrm, l), 0.0);
+      vec3 v = normalize(uEye - vW);
+      float rim = pow(1.0 - max(dot(nrm, v), 0.0), 2.0);
+      vec3 c = uColor * (0.16 + 0.95 * d) + vec3(rim * 0.22);
+      gl_FragColor = vec4(c, cov * uAlpha * (0.22 + 0.78 * d));
+    }`;
+
+  const pCloud = program(VS_BODY, FS_CLOUD);
   const pStar = program(VS_STAR, FS_STAR);
   const pLine = program(VS_LINE, FS_LINE);
 
@@ -810,6 +856,13 @@
   const state = { simDays: 0, speedIdx: 2, playing: true, selected: null, showOrbits: true, observing: false, deep: false };
   const cam = { yaw: 0.6, pitch: 0.5, dist: 250, target: [0, 0, 0], tTarget: [0, 0, 0], tDist: 250 };
   const journal = new Set(JSON.parse(localStorage.getItem("atlas.journal") || "[]"));
+
+  const SPIN = { sun: 0.02, mercury: 0.02, venus: 0.015, earth: 0.05, mars: 0.05, jupiter: 0.09, saturn: 0.08, uranus: 0.06, neptune: 0.06 };
+  const CLOUDS = {
+    earth: { speed: 0.075, cover: 0.44, alpha: 0.9, color: [1.0, 1.0, 1.0] },
+    venus: { speed: 0.03, cover: 0.62, alpha: 0.5, color: [1.0, 0.94, 0.82] },
+    titan: { speed: 0.045, cover: 0.55, alpha: 0.45, color: [0.95, 0.78, 0.5] },
+  };
 
   const ATMO = {
     earth: [0.32, 0.55, 1.0, 0.85],
@@ -1257,6 +1310,13 @@
       gl.uniform1f(gl.getUniformLocation(pBody, "uRough"), roughOf(o));
       gl.uniform1f(gl.getUniformLocation(pBody, "uDetail"), (o.r / cam.dist) * (H / dpr) > 26 ? 1 : 0);
       gl.uniform1f(gl.getUniformLocation(pBody, "uLights"), o.id === "earth" ? 1 : 0);
+      const spinAng = state.simDays * (SPIN[o.id] || 0);
+      const cld = CLOUDS[o.id];
+      const cloudAng = cld ? state.simDays * cld.speed : 0;
+      gl.uniform1f(gl.getUniformLocation(pBody, "uSpin"), spinAng);
+      gl.uniform1f(gl.getUniformLocation(pBody, "uCloudAngle"), cloudAng);
+      gl.uniform1f(gl.getUniformLocation(pBody, "uCloudCover"), cld ? cld.cover : 0);
+      gl.uniform1f(gl.getUniformLocation(pBody, "uCloudOn"), cld ? 1 : 0);
       gl.uniform1f(gl.getUniformLocation(pBody, "uSeed"), (o.id.length * 3.7) % 10);
 
       gl.bindBuffer(gl.ARRAY_BUFFER, SPH.vbo); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
@@ -1301,6 +1361,26 @@
         gl.uniform3f(gl.getUniformLocation(pAtmo, "uColor"), atmo[0], atmo[1], atmo[2]);
         gl.uniform1f(gl.getUniformLocation(pAtmo, "uAlpha"), atmo[3]);
         gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
+        gl.bindBuffer(gl.ARRAY_BUFFER, SPH.vbo); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, SPH.nbo); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, SPH.ibo);
+        gl.drawElements(gl.TRIANGLES, SPH.count, gl.UNSIGNED_SHORT, 0);
+        gl.depthMask(true); gl.disable(gl.BLEND);
+        gl.useProgram(pBody);
+      }
+
+      if (cld) {
+        const shell = M.mul(M.mul(M.translate(pos[0], pos[1], pos[2]), M.rotateY(cloudAng)), M.scale(o.r * 1.02));
+        gl.useProgram(pCloud);
+        gl.uniformMatrix4fv(gl.getUniformLocation(pCloud, "uMVP"), false, M.mul(vp, shell));
+        gl.uniformMatrix4fv(gl.getUniformLocation(pCloud, "uModel"), false, shell);
+        gl.uniform3f(gl.getUniformLocation(pCloud, "uEye"), eye[0], eye[1], eye[2]);
+        gl.uniform3f(gl.getUniformLocation(pCloud, "uSun"), 0, 0, 0);
+        gl.uniform3f(gl.getUniformLocation(pCloud, "uColor"), cld.color[0], cld.color[1], cld.color[2]);
+        gl.uniform1f(gl.getUniformLocation(pCloud, "uSeed"), (o.id.length * 3.7) % 10);
+        gl.uniform1f(gl.getUniformLocation(pCloud, "uCover"), cld.cover);
+        gl.uniform1f(gl.getUniformLocation(pCloud, "uAlpha"), cld.alpha);
+        gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
         gl.bindBuffer(gl.ARRAY_BUFFER, SPH.vbo); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ARRAY_BUFFER, SPH.nbo); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, SPH.ibo);
