@@ -4,6 +4,9 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>ATLAS — Orbital Survey</title>
+<meta name="description" content="ATLAS is an interactive 3D solar-system observatory: orbital simulation, planet and moon profiles, a cosmic time machine, and 13 scientific instruments." />
+<meta name="theme-color" content="#04070b" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2304070b'/%3E%3Ccircle cx='32' cy='32' r='11' fill='%23c9a24a'/%3E%3Cellipse cx='32' cy='32' rx='27' ry='10' fill='none' stroke='%23e9e2d0' stroke-opacity='.55' stroke-width='2'/%3E%3C/svg%3E" />
 <style>
   :root {
     --ink: #04070b; --ink-2: #080d14; --paper: #e9e2d0; --paper-dim: #a9a290;
@@ -12,6 +15,9 @@
     --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
+  }
   html, body { height: 100%; margin: 0; background: var(--ink); color: var(--paper); overflow: hidden; }
   body { font: 14px/1.5 var(--serif); -webkit-font-smoothing: antialiased; }
   body.observe .top, body.observe .strip, body.observe .panel, body.observe .reticle, body.observe .ticks, body.observe .searchwrap { opacity: 0; pointer-events: none; }
@@ -128,6 +134,7 @@
 
   .timebar { display: flex; align-items: center; gap: 8px; pointer-events: auto; }
   .timebar .tdate { font: 11px/1 var(--mono); letter-spacing: .16em; color: var(--paper); text-transform: uppercase; min-width: 122px; }
+  .timebar #tPick { color-scheme: dark; font: 10px/1 var(--mono); padding: 6px 7px; }
   .timebar .tspd { font: 9px/1 var(--mono); letter-spacing: .14em; color: var(--brass); min-width: 78px; text-transform: uppercase; }
   .tb { background: transparent; border: 1px solid var(--line-strong); color: var(--paper); cursor: pointer;
     font: 11px/1 var(--mono); padding: 7px 9px; }
@@ -198,7 +205,7 @@
 </style>
 </head>
 <body>
-<canvas id="gl"></canvas>
+<canvas id="gl" aria-label="3D orbital view of the solar system"></canvas>
 <div class="ticks"></div>
 <div class="reticle" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
 <div class="labels" id="labels"></div>
@@ -212,13 +219,14 @@
     Focus <b id="rFocus">—</b> &nbsp;·&nbsp; Range <b id="rRange">—</b> &nbsp;·&nbsp; Mode <b id="rMode">Explore</b>
   </div>
   <div class="top-right">
-    <button class="ghost-btn" id="btnLabs">Labs</button>
-    <button class="ghost-btn" id="btnCompare">Compare</button>
-    <button class="ghost-btn" id="btnJournal">Journal</button>
-    <button class="ghost-btn" id="btnObserve">Observe</button>
-    <button class="ghost-btn" id="btnOrbits">Orbits</button>
-    <button class="ghost-btn" id="btnDeep">Deep space</button>
-    <button class="ghost-btn" id="btnReset">Reset</button>
+    <button class="ghost-btn" aria-label="Open instruments" id="btnLabs">Labs</button>
+    <button class="ghost-btn" aria-label="Compare objects" id="btnCompare">Compare</button>
+    <button class="ghost-btn" aria-label="Discovery journal" id="btnJournal">Journal</button>
+    <button class="ghost-btn" aria-label="Observatory mode" id="btnObserve">Observe</button>
+    <button class="ghost-btn" aria-label="Toggle orbit lines" id="btnOrbits">Orbits</button>
+    <button class="ghost-btn" aria-label="Deep space layer" id="btnDeep">Deep space</button>
+    <button class="ghost-btn" id="btnHelp" title="Keyboard shortcuts">?</button>
+    <button class="ghost-btn" aria-label="Reset view" id="btnReset">Reset</button>
   </div>
 </header>
 
@@ -253,6 +261,16 @@
   <div class="jlist" id="jlist"></div>
 </section>
 
+<section class="sheet" id="helpSheet">
+  <h3>Keyboard shortcuts</h3>
+  <div class="lout" style="margin-top:0">
+    <b>Drag</b> orbit &nbsp;·&nbsp; <b>Scroll / pinch</b> zoom<br>
+    <b>← →</b> step through bodies &nbsp;·&nbsp; <b>Esc</b> deselect / exit<br>
+    <b>/</b> search &nbsp;·&nbsp; <b>L</b> labs &nbsp;·&nbsp; <b>C</b> compare &nbsp;·&nbsp; <b>B</b> bookmark<br>
+    <b>O</b> observatory mode &nbsp;·&nbsp; <b>Space</b> play / pause &nbsp;·&nbsp; <b>?</b> this panel
+  </div>
+</section>
+
 <footer class="strip">
   <nav class="targets" id="targets"></nav>
   <div class="timebar">
@@ -263,6 +281,7 @@
     <button class="tb" id="tSlow" title="Slower">−</button>
     <span class="tspd" id="tSpeed">1 d/s</span>
     <button class="tb" id="tFast" title="Faster">+</button>
+    <input class="tb" id="tPick" type="date" aria-label="Jump to date" title="Jump to date" />
   </div>
   <div class="hint">Drag to orbit · scroll to zoom<br />/ search · O observe · C compare</div>
 </footer>
@@ -489,37 +508,37 @@
       src: "Source: NASA Hubble" },
 
     // ---- Deep space layer (compressed distances)
-    { id: "proxima", name: "Proxima Centauri", desig: "DS-01", type: "Red dwarf star", kind: "deep",
+    { id: "proxima", name: "Proxima Centauri", desig: "DS-01", type: "Red dwarf star", kind: "deep", glow: true,
       color: [1.0, 0.55, 0.4], r: 1.6, deepPos: [-420, 120, -300],
       note: "The nearest star to the Sun, 4.24 light-years away, hosting at least one planet in its habitable zone.",
       stats: { Classification: "M-dwarf", Distance: "4.24 light-years", "Known planets": "3", "Display scale": "Compressed (illustrative)" },
       src: "Source: ESA Gaia / ESO" },
-    { id: "sirius", name: "Sirius", desig: "DS-02", type: "Binary star system", kind: "deep",
+    { id: "sirius", name: "Sirius", desig: "DS-02", type: "Binary star system", kind: "deep", glow: true,
       color: [0.78, 0.86, 1.0], r: 1.8, deepPos: [380, -160, -360],
       note: "The brightest star in Earth's night sky, 8.6 light-years away — a main-sequence star paired with a white dwarf.",
       stats: { Classification: "A1V + white dwarf", Distance: "8.6 light-years", "Display scale": "Compressed (illustrative)" },
       src: "Source: SIMBAD" },
-    { id: "betelgeuse", name: "Betelgeuse", desig: "DS-03", type: "Red supergiant", kind: "deep",
+    { id: "betelgeuse", name: "Betelgeuse", desig: "DS-03", type: "Red supergiant", kind: "deep", glow: true,
       color: [1.0, 0.45, 0.3], r: 2.2, deepPos: [-260, -220, 420],
       note: "A red supergiant around 550 light-years away that dimmed dramatically in 2019–20 from a dust cloud.",
       stats: { Classification: "M1-2 supergiant", Distance: "~548 light-years", "Display scale": "Compressed (illustrative)" },
       src: "Source: SIMBAD" },
-    { id: "trappist", name: "TRAPPIST-1", desig: "DS-04", type: "Ultracool dwarf star", kind: "deep",
+    { id: "trappist", name: "TRAPPIST-1", desig: "DS-04", type: "Ultracool dwarf star", kind: "deep", glow: true,
       color: [1.0, 0.5, 0.35], r: 1.4, deepPos: [520, 180, 260],
       note: "A cool red star 40 light-years away with seven Earth-sized planets, three in the habitable zone.",
       stats: { Classification: "M8 dwarf", Distance: "40.7 light-years", "Known planets": "7", "Display scale": "Compressed (illustrative)" },
       src: "Source: NASA Exoplanet Archive" },
-    { id: "andromeda", name: "Andromeda Galaxy", desig: "DS-05", type: "Spiral galaxy", kind: "deep",
+    { id: "andromeda", name: "Andromeda Galaxy", desig: "DS-05", type: "Spiral galaxy", kind: "deep", glow: true,
       color: [0.75, 0.8, 0.95], r: 2.4, deepPos: [-520, 220, 380],
       note: "The nearest large spiral galaxy, about 2.5 million light-years away — on a collision course with the Milky Way in ~4.5 billion years.",
       stats: { Classification: "Spiral galaxy (M31)", Distance: "2.5 million light-years", "Display scale": "Compressed (illustrative)" },
       src: "Source: NASA / Hubble" },
-    { id: "orion", name: "Orion Nebula", desig: "DS-06", type: "Star-forming region", kind: "deep",
+    { id: "orion", name: "Orion Nebula", desig: "DS-06", type: "Star-forming region", kind: "deep", glow: true,
       color: [0.85, 0.62, 0.9], r: 1.6, deepPos: [220, -300, 520],
       note: "A stellar nursery 1,344 light-years away where thousands of stars are forming — visible to the naked eye as M42.",
       stats: { Classification: "Emission nebula (M42)", Distance: "1,344 light-years", "Display scale": "Compressed (illustrative)" },
       src: "Source: NASA / Hubble" },
-    { id: "sgra", name: "Sagittarius A*", desig: "DS-07", type: "Supermassive black hole", kind: "deep",
+    { id: "sgra", name: "Sagittarius A*", desig: "DS-07", type: "Supermassive black hole", kind: "deep", glow: true,
       color: [0.6, 0.55, 0.5], r: 1.2, deepPos: [-360, -320, -520],
       note: "The 4-million-solar-mass black hole at the centre of the Milky Way, 26,000 light-years away, imaged by the EHT in 2022.",
       stats: { Classification: "Supermassive black hole", Distance: "~26,000 light-years", "Display scale": "Compressed (illustrative)" },
@@ -617,12 +636,13 @@
 
   const VS_STAR = `
     attribute vec3 aPos; attribute float aSize; attribute vec3 aColor;
-    uniform mat4 uMVP; uniform float uPx;
+    uniform mat4 uMVP; uniform float uPx; uniform float uTime;
     varying vec3 vC; varying float vA;
     void main() {
       vec4 c = uMVP * vec4(aPos, 1.0);
       gl_Position = c; gl_PointSize = aSize * uPx; vC = aColor;
-      vA = clamp(1.0 - length(c.xyz) * 0.05, 0.25, 1.0);
+      float twinkle = 0.82 + 0.18 * sin(uTime * 1.7 + aSize * 41.0 + aPos.x * 0.01);
+      vA = clamp(1.0 - length(c.xyz) * 0.05, 0.25, 1.0) * twinkle;
     }`;
   const FS_STAR = `
     precision highp float;
@@ -826,7 +846,11 @@
   function closeSheets() {
     document.getElementById("compareSheet").classList.remove("on");
     document.getElementById("journalSheet").classList.remove("on");
+    document.getElementById("helpSheet").classList.remove("on");
   }
+  document.getElementById("btnHelp").addEventListener("click", () => {
+    document.getElementById("helpSheet").classList.toggle("on");
+  });
 
   /* ---- comparison */
   const cmpA = document.getElementById("cmpA"), cmpB = document.getElementById("cmpB");
@@ -910,18 +934,51 @@
   });
   document.getElementById("tBack").addEventListener("click", () => { state.simDays -= SPEEDS[state.speedIdx] || 1; });
   document.getElementById("tFwd").addEventListener("click", () => { state.simDays += SPEEDS[state.speedIdx] || 1; });
+  const tPick = document.getElementById("tPick");
+  function syncPick() {
+    if (document.activeElement === tPick) return;
+    tPick.value = new Date(EPOCH + state.simDays * 86400000).toISOString().slice(0, 10);
+  }
+  tPick.addEventListener("change", () => {
+    const t = Date.parse(tPick.value + "T00:00:00Z");
+    if (!Number.isNaN(t)) state.simDays = (t - EPOCH) / 86400000;
+  });
 
   /* ============================================================ input */
-  let dragging = false, lastX = 0, lastY = 0, moved = 0;
-  canvas.addEventListener("pointerdown", (e) => { dragging = true; moved = 0; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
+  let dragging = false, lastX = 0, lastY = 0, moved = 0, pinchDist = 0;
+  const pointers = new Map();
+  canvas.addEventListener("pointerdown", (e) => {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    if (pointers.size === 1) { dragging = true; moved = 0; lastX = e.clientX; lastY = e.clientY; }
+    else if (pointers.size === 2) {
+      const p = [...pointers.values()];
+      pinchDist = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+      dragging = false;
+    }
+  });
   canvas.addEventListener("pointermove", (e) => {
+    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      const p = [...pointers.values()];
+      const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+      if (pinchDist > 0 && d > 0) cam.tDist = Math.max(5, Math.min(900, cam.tDist * (pinchDist / d)));
+      pinchDist = d;
+      moved = 999;
+      return;
+    }
     if (!dragging) { canvas.style.cursor = hitTest(e.clientX, e.clientY) ? "pointer" : "grab"; return; }
     const dx = e.clientX - lastX, dy = e.clientY - lastY;
     lastX = e.clientX; lastY = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
     cam.yaw -= dx * 0.005;
     cam.pitch = Math.max(-1.35, Math.min(1.35, cam.pitch + dy * 0.004));
   });
-  canvas.addEventListener("pointerup", (e) => { dragging = false; if (moved < 6) pick(e.clientX, e.clientY); });
+  canvas.addEventListener("pointerup", (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size === 0) { dragging = false; if (moved < 6) pick(e.clientX, e.clientY); }
+    else { dragging = true; const p = [...pointers.values()][0]; lastX = p.x; lastY = p.y; }
+  });
+  canvas.addEventListener("pointercancel", (e) => { pointers.delete(e.pointerId); dragging = false; });
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
     cam.tDist = Math.max(5, Math.min(560, cam.tDist * (1 + Math.sign(e.deltaY) * 0.12)));
@@ -931,6 +988,8 @@
     if (e.target === searchEl) { if (e.key === "Escape") { searchEl.value = ""; resultsEl.classList.remove("on"); searchEl.blur(); } return; }
     if (e.key === "Escape") { if (labEl.classList.contains("on")) { closeLab(); return; } if (state.observing) { toggleObserve(false); } else deselect(); return; }
     if (e.key === "/") { e.preventDefault(); searchEl.focus(); return; }
+    if (e.key === "?") { document.getElementById("helpSheet").classList.toggle("on"); return; }
+    if (e.key === " ") { e.preventDefault(); document.getElementById("tPlay").click(); return; }
     if (e.key === "l" || e.key === "L") { document.getElementById("btnLabs").click(); return; }
     if (e.key === "o" || e.key === "O") { document.getElementById("btnObserve").click(); return; }
     if (e.key === "c" || e.key === "C") { document.getElementById("btnCompare").click(); return; }
@@ -1037,6 +1096,7 @@
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
     gl.uniformMatrix4fv(gl.getUniformLocation(pStar, "uMVP"), false, vp);
     gl.uniform1f(gl.getUniformLocation(pStar, "uPx"), dpr * (H / 900));
+    gl.uniform1f(gl.getUniformLocation(pStar, "uTime"), now / 1000);
     gl.bindBuffer(gl.ARRAY_BUFFER, STARS.pb); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, STARS.sb); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, STARS.cb); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 0, 0);
@@ -1087,7 +1147,7 @@
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, SPH.ibo);
       gl.drawElements(gl.TRIANGLES, SPH.count, gl.UNSIGNED_SHORT, 0);
 
-      if (o.emissive) {
+      if (o.emissive || o.glow) {
         const halo = M.mul(M.translate(pos[0], pos[1], pos[2]), M.scale(o.r * 3.1));
         gl.uniformMatrix4fv(gl.getUniformLocation(pBody, "uMVP"), false, M.mul(vp, halo));
         gl.uniformMatrix4fv(gl.getUniformLocation(pBody, "uModel"), false, halo);
@@ -1127,19 +1187,28 @@
       onScreen.push({ o, sx, sy, vis, r: pr });
     }
 
+    const prio = (o) => (state.selected === o.id ? 0 : o.kind === "moon" ? 3 : o.kind === "deep" ? 2 : 1);
+    onScreen.sort((a, b) => prio(a.o) - prio(b.o));
+    const placed = [];
     for (const { o, sx, sy, vis, r } of onScreen) {
       const el = labMap.get(o.id);
       const isMoon = o.kind === "moon";
       const near = isMoon ? (state.selected === o.parent || state.selected === o.id)
         : (o.kind === "deep" ? (state.deep || cam.dist > 420 || state.selected === o.id) : true);
-      if (!vis || !near || sx < -80 || sx > window.innerWidth + 80 || sy < -40 || sy > window.innerHeight + 40) { el.style.display = "none"; continue; }
+      const off = !vis || !near || sx < -80 || sx > window.innerWidth + 80 || sy < -40 || sy > window.innerHeight + 40;
+      const w = el.offsetWidth || 90, h = el.offsetHeight || 16;
+      const box = { x0: sx + r + 24, x1: sx + r + 24 + w, y0: sy - h / 2, y1: sy + h / 2 };
+      const clash = placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0);
+      if (off || clash) { el.style.display = "none"; continue; }
+      placed.push(box);
       el.style.display = "";
       el.style.left = (sx + r + 24) + "px";
       el.style.top = sy + "px";
     }
 
-    rRange.textContent = cam.dist.toFixed(0) + " AU*";
+    rRange.textContent = cam.dist.toFixed(0) + " u";
     tDate.textContent = fmtDate(state.simDays);
+    syncPick();
 
     requestAnimationFrame(frame);
   }
